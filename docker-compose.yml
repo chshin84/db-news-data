@@ -17,6 +17,13 @@ services:
     volumes: ["./data:/app/data"]
     command: python -m dbnews.entrypoints.run_prices
 
+  # DuckDB 훑어보기(테이블별 행 수·샘플). docker compose run --rm peek
+  peek:
+    build: { context: ., dockerfile: infra/Dockerfile }
+    env_file: [.env]
+    volumes: ["./data:/app/data"]
+    command: python -m dbnews.entrypoints.peek
+
   # 클라우드 뉴스 pull. ADC 필요 — gcloud auth application-default login 후 아래 볼륨으로 마운트.
   news-sync:
     build: { context: ., dockerfile: infra/Dockerfile }

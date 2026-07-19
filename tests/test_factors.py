@@ -160,11 +160,11 @@ def test_run_factor_pass_refresh_overwrites_history_rows():
     assert counts == {"prices_eod": 1}                                 # refresh는 매 런 전량 write
 
 
-def test_no_spec_uses_daily_refresh():
-    # refresh(전량 덮어쓰기)는 대량 테이블에서 DuckDB executemany가 병적으로 느려(실측 123만행 >10분)
-    # 매일 돌리면 안 된다. prices_eod는 dedup-append(새 바만)로 되돌렸다 — 분할 재조정은 별도(주간·효율적 벌크).
-    # refresh 메커니즘 자체는 test_run_factor_pass_refresh_overwrites_history_rows가 소량으로 검증한다.
-    assert all(not s.refresh for s in SPECS)
+def test_prices_eod_spec_uses_refresh():
+    # 배당조정 재계산 반영은 prices_eod에만 적용(재무제표·등급 이력은 확정값이라 dedup 유지).
+    # 쓰기가 Arrow 벌크(1.2M ~2초)라 매일 전량 덮어써도 빠르다.
+    assert next(s for s in SPECS if s.key == "prices_eod").refresh is True
+    assert all(not s.refresh for s in SPECS if s.key != "prices_eod")
 
 
 def test_run_factor_pass_one_failure_does_not_block_others():

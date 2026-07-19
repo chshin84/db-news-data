@@ -44,10 +44,9 @@ SPECS: list[FactorSpec] = [
     # asof(캡처일 스냅샷) — backfill 불가라 매일 캡처해 시계열(리비전) 축적.
     FactorSpec("estimates", "analyst-estimates", "asof", "daily", {"period": "annual"}),
     FactorSpec("price_targets", "price-target-consensus", "asof", "daily"),
-    # history지만 매일 새 값 — EOD 가격·시총. 둘 다 dedup-append(새 날짜만 = 하루 ~1000행, 빠름).
-    # 주의: prices_eod를 매일 전량 refresh(배당조정 재계산)하면 123만 행을 executemany로 다시 써
-    # DuckDB가 병적으로 느리다(실측 >10분). 분할·배당 재조정은 매일 아니라 별도(주간·효율적 벌크)로 처리.
-    FactorSpec("prices_eod", "historical-price-eod/dividend-adjusted", "history", "daily"),
+    # history지만 매일 새 값 — EOD 가격·시총.
+    # prices_eod는 refresh=전량 덮어쓰기(분할·배당 재조정 반영). 쓰기가 Arrow 벌크라 1.2M도 ~2초라 매일 가능.
+    FactorSpec("prices_eod", "historical-price-eod/dividend-adjusted", "history", "daily", refresh=True),
     FactorSpec("market_cap", "historical-market-capitalization", "history", "daily"),
     # ── weekly: 실적 때만 바뀜(매일 콜은 낭비) ──
     FactorSpec("ratios", "ratios", "history", "weekly", {"period": "annual"}),

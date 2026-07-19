@@ -11,8 +11,13 @@ from __future__ import annotations
 import json
 
 import duckdb
+import pyarrow as pa
 
 _COLS = "(id VARCHAR PRIMARY KEY, symbol VARCHAR, ts VARCHAR, fetched_at VARCHAR, data JSON)"
+# 쓰기 스키마(전부 문자열 — data는 JSON을 문자열로 담아 INSERT 시 캐스팅). 컬럼이 전부 None이어도
+# 타입 추론이 흔들리지 않게 명시한다. Arrow 벌크 INSERT SELECT 경로에서 쓴다.
+_ARROW_SCHEMA = pa.schema([("id", pa.string()), ("symbol", pa.string()), ("ts", pa.string()),
+                           ("fetched_at", pa.string()), ("data", pa.string())])
 
 
 def _ident(name: str) -> str:
@@ -46,11 +51,20 @@ class DuckDBStore:
 
     # ── write 계약(수집기가 호출) — INSERT OR REPLACE라 멱등(같은 id 덮어씀) ──
     def save_docs(self, collection: str, docs: list[dict]) -> int:
+        # Arrow 벌크 경로 — 컬럼 배열을 등록해 INSERT OR REPLACE SELECT로 한 번에 쓴다. DuckDB의
+        # executemany는 준비문을 행마다 실행해 대량(수십만~백만 행)에서 병적으로 느리다(실측 878행/s →
+        # 1.2M ~23분). Arrow 벡터화 INSERT는 1.2M을 ~2초에 쓴다. id PK 충돌은 REPLACE(멱등 유지).
         if not docs:
             return 0
         t = self._ensure(collection)
-        self.con.executemany(f'INSERT OR REPLACE INTO "{t}" VALUES (?,?,?,?,?)',
-                             [self._row(d) for d in docs])
+        cols = list(zip(*(self._row(d) for d in docs)))     # 5개 컬럼(전치)
+        tbl = pa.table({"id": list(cols[0]), "symbol": list(cols[1]), "ts": list(cols[2]),
+                        "fetched_at": list(cols[3]), "data": list(cols[4])}, schema=_ARROW_SCHEMA)
+        self.con.register("_save_docs_tmp", tbl)
+        try:
+            self.con.execute(f'INSERT OR REPLACE INTO "{t}" SELECT * FROM _save_docs_tmp')
+        finally:
+            self.con.unregister("_save_docs_tmp")
         return len(docs)
 
     def filter_new_ids_in(self, collection: str, ids: list[str]) -> list[str]:

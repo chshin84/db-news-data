@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 import os
 
-from . import run_news_sync, run_factors, run_prices
+from . import run_news_sync, run_factors, run_prices, run_market_pe
 
 log = logging.getLogger("dbnews.run_daily")
 
@@ -17,7 +17,8 @@ def main(argv=None) -> int:
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     steps = [("news_sync", run_news_sync.main),
              ("factors", run_factors.main),
-             ("prices", run_prices.main)]
+             ("prices", run_prices.main),
+             ("market_pe", run_market_pe.main)]
     rc = 0
     for name, fn in steps:
         log.info("=== %s 시작 ===", name)

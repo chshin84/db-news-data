@@ -17,6 +17,13 @@ services:
     volumes: ["./data:/app/data"]
     command: python -m dbnews.entrypoints.run_prices
 
+  # 섹터·산업 P/E(시장 전체, FMP snapshot). 예: docker compose run --rm market-pe
+  market-pe:
+    build: { context: ., dockerfile: infra/Dockerfile }
+    env_file: [.env]
+    volumes: ["./data:/app/data"]
+    command: python -m dbnews.entrypoints.run_market_pe
+
   # DuckDB 훑어보기(테이블별 행 수·샘플). docker compose run --rm peek
   peek:
     build: { context: ., dockerfile: infra/Dockerfile }

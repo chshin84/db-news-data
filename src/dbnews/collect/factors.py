@@ -14,8 +14,9 @@ shape:
 from __future__ import annotations
 import logging
 import re
-import time
 from dataclasses import dataclass, field
+
+from .pacing import paced_map
 
 log = logging.getLogger("dbnews.collect.factors")
 
@@ -106,27 +107,26 @@ def build_docs(spec: FactorSpec, symbol: str, raw, *, capture_date: str,
 
 
 def run_factor_pass(store, fetch, universe: list[str], specs: list[FactorSpec],
-                    *, capture_date: str, fetched_at: str, delay_s: float = 0.0) -> dict:
+                    *, capture_date: str, fetched_at: str,
+                    rate_per_sec: float = 10.0, max_workers: int = 8) -> dict:
     """universe × specs를 돌며 fetch→build_docs→store 적재. 반환={컬렉션: 쓴 수}.
 
-    fetch(spec, symbol) -> 파싱된 JSON(주입 HTTP). 개별 (spec, symbol) 실패는 스킵(fail-soft).
+    fetch(spec, symbol) -> 파싱된 JSON(주입 HTTP). 스펙별로 universe fetch를 **동시+페이싱**한다
+    (paced_map, 초당 rate_per_sec건·최대 max_workers 스레드) — 순차 왕복지연(~4콜/s)을 벗어나 FMP 분당
+    한도 아래에서 처리량을 올린다. **fetch만 병렬**이고 store 적재는 메인 스레드 단일 writer라 경합이 없다.
+    개별 (spec, symbol) 실패는 스킵(fail-soft — paced_map이 예외를 슬롯에 담아 반환).
     - history : 새 id만 save_docs(filter_new_ids_in로 dedup — 백필 write 비용 절감).
-                단 spec.refresh면 dedup 없이 전량 덮어쓰기(배당조정 재계산 반영 — 아래 참조).
+                단 spec.refresh면 dedup 없이 전량 덮어쓰기(배당조정 재계산 반영).
     - asof    : save_docs(같은 캡처일 id 덮어씀 — 하루 중 재실행 멱등).
-    - snapshot: save_snapshot(symbol 덮어쓰기).
-    delay_s: 콜 간 지연(FMP 750콜/분 레이트리밋 대응 — 엔트리포인트가 주입)."""
+    - snapshot: save_snapshot(symbol 덮어쓰기)."""
     counts: dict[str, int] = {}
-    calls = 0
     for spec in specs:
+        raws = paced_map(lambda symbol: fetch(spec, symbol), universe,
+                         rate_per_sec=rate_per_sec, max_workers=max_workers)
         n = 0
-        for symbol in universe:
-            if delay_s and calls:
-                time.sleep(delay_s)
-            calls += 1
-            try:
-                raw = fetch(spec, symbol)
-            except Exception as e:                   # 네트워크/타임아웃/응답 이상 — 그 (spec,symbol)만 스킵
-                log.warning("factor fetch %s/%s 실패: %s", spec.key, symbol, e)
+        for symbol, raw in zip(universe, raws):
+            if isinstance(raw, Exception):           # fetch 실패(네트워크/타임아웃/응답 이상) — 그 심볼만 스킵
+                log.warning("factor fetch %s/%s 실패: %s", spec.key, symbol, raw)
                 continue
             docs = build_docs(spec, symbol, raw, capture_date=capture_date, fetched_at=fetched_at)
             if not docs:

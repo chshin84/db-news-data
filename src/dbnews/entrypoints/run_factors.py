@@ -61,7 +61,9 @@ def main(argv=None) -> int:
     fetched_at = now.isoformat()
     capture_date = now.strftime("%Y%m%d")            # §2 as-of 문서 id 조각
     fmp = httpx.Client(timeout=30.0, headers={"apikey": api_key})
-    delay_s = float(os.environ.get("DBNEWS_FACTOR_DELAY_S", "0.0"))   # 로컬 — 기본 지연 0(빠르게)
+    # 동시+페이싱 — FMP 750콜/분(=12.5/s) 아래 안전방으로 초당 10콜(기본). httpx.Client는 스레드 안전.
+    rate = float(os.environ.get("DBNEWS_FACTOR_RATE", "10.0"))
+    workers = int(os.environ.get("DBNEWS_FACTOR_WORKERS", "8"))
 
     def _get(path: str, params: dict):
         r = fmp.get(f"{BASE_FMP}{path}", params=params)
@@ -88,8 +90,8 @@ def main(argv=None) -> int:
                                             cfg["indices"], fetched_at=fetched_at)
             if cfg["max_symbols"]:
                 universe = universe[:cfg["max_symbols"]]
-            counts = run_factor_pass(store, fetch_spec, universe, specs,
-                                     capture_date=capture_date, fetched_at=fetched_at, delay_s=delay_s)
+            counts = run_factor_pass(store, fetch_spec, universe, specs, capture_date=capture_date,
+                                     fetched_at=fetched_at, rate_per_sec=rate, max_workers=workers)
             log.info("factor collect done (cadence=%s): %d doc(s) over %d symbols; %s",
                      args.cadence, sum(counts.values()), len(universe), counts)
     finally:

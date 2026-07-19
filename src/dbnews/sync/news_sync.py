@@ -36,32 +36,47 @@ def _watermark(store, table: str, field: str = "fetched_at"):
 def sync_collection(store, fs_client, fs_coll: str, local_coll: str,
                     *, ts_field: str = "fetched_at", batch: int = 2000,
                     limit: int | None = None) -> int:
-    """fs_coll(클라우드) → local_coll(DuckDB). 워터마크 이후만. limit=pull 상한(테스트용). 반환=적재 수."""
+    """fs_coll(클라우드) → local_coll(DuckDB). 워터마크 이후만. limit=pull 상한(테스트용). 반환=적재 수.
+
+    **커서 페이지네이션으로 읽는다** — Firestore는 단일 쿼리에 실행 데드라인(~60초)이 있어, 워터마크 이후
+    수만 건을 한 스트림으로 읽으면 EXECUTION_DEADLINE_EXCEEDED(503)로 중간에 끊긴다(실측: ~41k에서 발생).
+    그래서 batch 크기로 order_by(ts_field) + start_after(커서) 페이징해 각 쿼리를 짧게 유지한다. 커서는
+    직전 페이지 마지막 문서 스냅샷이라 동일 타임스탬프가 많아도(문서명 tiebreaker) 유실·중복이 없다."""
     wm = _watermark(store, local_coll, ts_field)
     col = fs_client.collection(fs_coll)
     if wm is not None:
         wm_dt = datetime.fromisoformat(wm)
-        # >= (not >): limit 경계가 동일 타임스탬프 그룹에 떨어져도 형제 문서를 영구 유실하지 않는다.
-        # 경계 문서 재적재는 id dedup(INSERT OR REPLACE)이라 무해.
+        # >= (not >): 워터마크와 동일 타임스탬프 문서도 다시 포함한다(경계 유실 방지). 재적재는
+        # id dedup(INSERT OR REPLACE)이라 무해. 페이징 커서(start_after)가 중복 순회는 막는다.
         try:                                    # 신 API(FieldFilter) 우선 — 없으면(테스트 등) 위치 인자 폴백
             from google.cloud.firestore_v1.base_query import FieldFilter
-            q = col.where(filter=FieldFilter(ts_field, ">=", wm_dt)).order_by(ts_field)
+            base = col.where(filter=FieldFilter(ts_field, ">=", wm_dt)).order_by(ts_field)
         except ImportError:
-            q = col.where(ts_field, ">=", wm_dt).order_by(ts_field)
+            base = col.where(ts_field, ">=", wm_dt).order_by(ts_field)
     else:
-        q = col.order_by(ts_field)
-    if limit:
-        q = q.limit(limit)
-    n, docs = 0, []
-    for snap in q.stream():
-        d = _isoify(snap.to_dict() or {})
-        d["id"] = snap.id
-        docs.append(d)
-        if len(docs) >= batch:
-            n += store.save_docs(local_coll, docs)
-            docs = []
-    if docs:
+        base = col.order_by(ts_field)
+    n, last, remaining = 0, None, limit
+    while True:
+        page_size = min(batch, remaining) if remaining is not None else batch
+        q = base.limit(page_size)
+        if last is not None:
+            q = q.start_after(last)
+        page = list(q.stream())
+        if not page:
+            break
+        docs = []
+        for snap in page:
+            d = _isoify(snap.to_dict() or {})
+            d["id"] = snap.id
+            docs.append(d)
         n += store.save_docs(local_coll, docs)
+        last = page[-1]                          # 다음 페이지 커서(문서 스냅샷)
+        if remaining is not None:
+            remaining -= len(page)
+            if remaining <= 0:
+                break
+        if len(page) < page_size:                # 마지막 페이지(더 없음)
+            break
     log.info("news_sync %s → %s: %d doc(s) (watermark=%s)", fs_coll, local_coll, n, wm)
     return n
 

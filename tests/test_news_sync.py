@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import pytest
 
 from dbnews.store_duckdb import DuckDBStore
-from dbnews.sync.news_sync import sync_collection, sync_news
+from dbnews.sync.news_sync import sync_collection, sync_news, _watermark
 
 
 class _Snap:
@@ -76,3 +76,16 @@ def test_sync_news_pulls_both_collections(store):
     })
     counts = sync_news(store, fs)
     assert counts == {"news": 1, "item_vectors": 1}
+
+
+def test_watermark_reads_ts_field_from_json(store):
+    # embedded_at은 컬럼이 아니라 data JSON에만 있다 — 워터마크가 JSON에서 읽어야 증분이 전진한다.
+    # (컬럼 조회하면 BinderException→None으로 매 실행 전체 pull: 버그 1 회귀 테스트.)
+    store.save_docs("item_vectors", [
+        {"id": "v1", "vector": [0.1], "embedded_at": "2026-07-19T01:00:00+00:00"},
+        {"id": "v2", "vector": [0.2], "embedded_at": "2026-07-19T03:00:00+00:00"}])
+    assert _watermark(store, "item_vectors", "embedded_at") == "2026-07-19T03:00:00+00:00"
+
+
+def test_watermark_none_on_missing_table(store):
+    assert _watermark(store, "neverseen", "embedded_at") is None   # 최초 실행(테이블 없음)

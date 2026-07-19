@@ -1,7 +1,7 @@
 """PIT 유니버스 도출 — S&P500 ∪ Nasdaq-100 ∪ Dow의 현재 구성종목에서 수집 대상을 도출한다.
 
 목록을 하드코딩하지 않는다(SSOT = FMP constituent 엔드포인트). 과거 시점 모집단은 편입·편출
-변경 로그 + 상장폐지 목록으로 재구성한다(생존편향 보정). 계약 SSOT: docs/firestore-contract.md.
+변경 로그 + 상장폐지 목록으로 재구성한다(생존편향 보정). DuckDB 테이블 index_members·index_changes·delisted에 적재.
 
 저장:
   - index_members/{index}   : 현재 구성종목(덮어쓰기) — 유니버스 도출 SSOT.
@@ -12,7 +12,7 @@ HTTP는 주입(테스트 fake). 인덱스 키는 FMP 엔드포인트 접두(sp50
 from __future__ import annotations
 import logging
 
-log = logging.getLogger("newsstore.collect.universe")
+log = logging.getLogger("dbnews.collect.universe")
 
 # 인덱스 키 → (현재 constituent 엔드포인트, 변경로그 엔드포인트). 계약의 유니버스 SSOT.
 INDEX_ENDPOINTS = {

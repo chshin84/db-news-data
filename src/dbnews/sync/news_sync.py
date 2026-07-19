@@ -22,10 +22,13 @@ def _isoify(d: dict) -> dict:
 
 
 def _watermark(store, table: str, field: str = "fetched_at"):
-    """DuckDB의 최신 fetched_at(iso 문자열). 테이블 없으면/비면 None(최초 전체 pull)."""
+    """DuckDB의 최신 <field>(iso 문자열) — **data JSON에서** 뽑는다(컬럼 여부 무관: fetched_at·embedded_at
+    둘 다 동작). 스키마엔 fetched_at만 컬럼이라 컬럼 조회하면 embedded_at이 BinderException으로 조용히
+    None이 돼 증분이 무너진다(버그 회귀). iso 문자열 max = 시간순이라 정확. 테이블 없으면(최초) None."""
     try:
-        r = store.con.execute(f'SELECT max({field}) FROM "{table}"').fetchone()
-        return r[0] if r else None
+        r = store.con.execute(
+            f"SELECT max(json_extract_string(data, '$.{field}')) FROM \"{table}\"").fetchone()
+        return r[0] if r and r[0] else None
     except Exception:
         return None            # 테이블 미존재(최초 실행)
 
@@ -38,11 +41,13 @@ def sync_collection(store, fs_client, fs_coll: str, local_coll: str,
     col = fs_client.collection(fs_coll)
     if wm is not None:
         wm_dt = datetime.fromisoformat(wm)
+        # >= (not >): limit 경계가 동일 타임스탬프 그룹에 떨어져도 형제 문서를 영구 유실하지 않는다.
+        # 경계 문서 재적재는 id dedup(INSERT OR REPLACE)이라 무해.
         try:                                    # 신 API(FieldFilter) 우선 — 없으면(테스트 등) 위치 인자 폴백
             from google.cloud.firestore_v1.base_query import FieldFilter
-            q = col.where(filter=FieldFilter(ts_field, ">", wm_dt)).order_by(ts_field)
+            q = col.where(filter=FieldFilter(ts_field, ">=", wm_dt)).order_by(ts_field)
         except ImportError:
-            q = col.where(ts_field, ">", wm_dt).order_by(ts_field)
+            q = col.where(ts_field, ">=", wm_dt).order_by(ts_field)
     else:
         q = col.order_by(ts_field)
     if limit:

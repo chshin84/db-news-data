@@ -9,7 +9,7 @@ HTTP는 주입(테스트 fake) — 이 모듈은 응답 파싱·오케스트레�
 
 저장(두 갈래):
   - price_bars/{key}__{ts} : 바 하나당 문서(완전 스트림). 새 바만 write(filter_new_bar_ids로 dedup).
-    멱등 — 겹쳐 받은 바는 같은 id라 재적재 안 함. expire_at(TTL 30일)은 store가 바 날짜에서 주입.
+    멱등 — 겹쳐 받은 바는 같은 id라 재적재 안 함. DuckDB는 TTL 없음(집 DB=영구 보관).
   - prices/{key}           : 최신 스냅샷(값+최근 시계열) — 웹 확인 UI가 읽는다. 매 패스 덮어쓰기.
 
 market-data-integrity: 각 5분봉의 close는 그 봉 자체의 종가라 stale-라이브 오답이 없다. 스냅샷에는
@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 
 import yaml
 
-log = logging.getLogger("newsstore.collect.prices")
+log = logging.getLogger("dbnews.collect.prices")
 
 ALLOWED_SOURCES = {"fmp", "fmp_treasury", "yahoo"}   # config/prices.yaml source 화이트리스트
 

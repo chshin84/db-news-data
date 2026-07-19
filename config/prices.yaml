@@ -11,7 +11,7 @@
 #   group = 지수·금리·환율·원자재·변동성 (주석 SSOT를 데이터로 — load_price_symbols가 읽어 prices/{key}에 실음).
 #   order = load 시 등장 순서(enumerate, 코드에서 부여) — 무순서 Firestore에서 web이 순서 복원. 여기 순서가 SSOT.
 #   source = fmp | fmp_treasury | yahoo (필수 — load_price_symbols가 모르는 값이면 fail-loud).
-# 수집: run_prices가 source별로 FMP/Yahoo client를 배선. 한 콜로 현재값 + 등락 + 30일 시계열(차트).
+# 수집: run_prices가 source별로 FMP/Yahoo client를 배선. 한 콜로 현재값 + 등락 + 최근 시계열(스냅샷 60봉 ≈ 5시간).
 #   FMP 미커버 실측(2026-07-13): ^KQ11·^KS11·DXY·^DXY·CLUSD 모두 "not available under your current
 #   subscription" → 코스닥·달러지수·WTI는 Yahoo 폴백. Brent/Gold는 FMP 가능하나 유가는 WTI 유지 요구.
 symbols:

@@ -44,10 +44,12 @@ def test_snapshot_and_price(store):
 
 
 def test_bars_dedup_and_ordered(store):
-    store.save_bars([{"id": "SPX__20260719", "key": "SPX", "datetime": "2026-07-19", "close": 5000}])
+    # 실제 바는 symbol(^GSPC) ≠ key(sp500) — get_bars는 내부 key로 조회해야 한다(버그 2 회귀).
+    store.save_bars([{"id": "SPX__20260719", "key": "sp500", "symbol": "^GSPC",
+                      "datetime": "2026-07-19", "close": 5000}])
     new = store.filter_new_bar_ids(["SPX__20260719", "SPX__20260720"])
     assert new == ["SPX__20260720"]                # 새 바만
-    bars = store.get_bars("SPX")                    # key로 조회(symbol 컬럼에 key 저장)
+    bars = store.get_bars("sp500")                  # key로 조회(symbol=^GSPC와 다름)
     assert len(bars) == 1 and bars[0]["close"] == 5000
 
 

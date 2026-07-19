@@ -1,4 +1,4 @@
-"""팩터·펀더멘털 수집 엔진 — 다운스트림 백테스트 seam(계약 SSOT: docs/firestore-contract.md).
+"""팩터·펀더멘털 수집 엔진 — 다운스트림 백테스트 seam. DuckDB 테이블별 적재(스토어가 주입).
 
 계약의 per-symbol 컬렉터 14개는 구조가 셋 중 하나다. 그래서 컬렉터마다 모듈을 만들지 않고
 **선언적 스펙(FactorSpec) + 제네릭 엔진**으로 짠다(DRY). HTTP는 주입(테스트 fake) — 이 모듈은
@@ -17,7 +17,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-log = logging.getLogger("newsstore.collect.factors")
+log = logging.getLogger("dbnews.collect.factors")
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,7 @@ class FactorSpec:
     date_field: str = "date"        # history에서 행의 날짜 필드
 
 
-# 계약(docs/firestore-contract.md §1·§2)을 코드로 — 이 리스트가 수집 대상 SSOT.
+# 수집 대상 SSOT — 이 리스트가 팩터 컬렉션(DuckDB 테이블)을 정한다.
 #
 # cadence는 비용으로 가른다(핵심):
 #   - history shape는 매 런 filter_new_ids_in로 **전체 이력을 통째 read**해 dedup한다. prices_eod는

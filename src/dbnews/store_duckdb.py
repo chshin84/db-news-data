@@ -93,8 +93,11 @@ class DuckDBStore:
         return [{"id": r[0], **json.loads(r[1])} for r in rows]
 
     def get_bars(self, key: str) -> list[dict]:
+        # 바의 symbol 컬럼엔 소스심볼(^GSPC 등)이 들어가므로, 내부 key로 조회하려면 JSON에서 뽑는다
+        # (symbol 컬럼으로 조회하면 key≠symbol이라 항상 빈 결과 — 버그 회귀).
         rows = self.con.execute(
-            'SELECT id, data FROM price_bars WHERE symbol=? ORDER BY ts', [key]).fetchall()
+            "SELECT id, data FROM price_bars WHERE json_extract_string(data, '$.key')=? ORDER BY ts",
+            [key]).fetchall()
         return [{"id": r[0], **json.loads(r[1])} for r in rows]
 
     def count(self, collection: str) -> int:

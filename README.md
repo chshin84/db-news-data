@@ -35,14 +35,15 @@ DB-news-data (홈 PC, 1일 1회)
 ## 실행 (계획)
 
 ```bash
-cp .env.example .env      # FMP_API_KEY + 클라우드 Firestore 접근(ADC 또는 SA 키)
+cp .env.example .env      # FMP_API_KEY + 클라우드 Firestore 접근(ADC: gcloud auth application-default login, 또는 FIRESTORE_ACCESS_TOKEN)
 python -m dbnews.entrypoints.run_daily     # 뉴스 pull + FMP 수집 1회 (홈 PC 스케줄러가 1일 1회 호출)
 ```
 
 ## 상태
 
 - [x] 레포 스캐폴딩 + DuckDB 스토어 + 아키텍처 문서
-- [ ] news_sync (클라우드 Firestore → DuckDB)
-- [ ] fmp_factors·fmp_prices 수집기 이식(newsstore에서, 스토어만 DuckDB로 교체)
-- [ ] run_daily 오케스트레이션 + 홈 PC 스케줄
-- [ ] newsstore(클라우드)에서 factors·prices 제거(뉴스 전용화)
+- [x] news_sync (클라우드 Firestore → DuckDB, 증분 워터마크) — 스모크 검증
+- [x] FMP factors·prices 수집기 이식(스토어만 DuckDB로) — 스모크 검증(13,634행/10종목)
+- [x] run_daily 오케스트레이션 (뉴스 pull + factors + prices, 단계 격리)
+- [ ] 홈 PC 작업 스케줄러 등록(1일 1회) — 사용자 몫
+- [~] newsstore(클라우드)에서 factors·prices 제거(뉴스 전용화) — 진행 중

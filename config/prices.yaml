@@ -5,10 +5,10 @@
 #   - fmp          : FMP historical-chart/5min(인트라데이 OHLCV). 헤더 apikey(FMP_API_KEY).
 #   - fmp_treasury : FMP treasury-rates에서 미국채 수익률 도출(권위 소스, 5분봉 없어 일봉 1바/일).
 #                    treasury_key=year2/year10/year30.
-#   - yahoo        : Yahoo Finance chart(interval=5m, 무키·UA). FMP Premium 미커버(kosdaq·dxy·wti) 폴백.
+#   - yahoo        : Yahoo Finance chart(interval=5m, 무키·UA). FMP Premium 미커버(kospi·kosdaq·dxy·wti) 폴백.
 #
 # 계약: {key(prices/{key} 문서), symbol(소스 심볼), label, group(분류), source, treasury_key?}.
-#   group = 지수·금리·환율·원자재·변동성 (주석 SSOT를 데이터로 — load_price_symbols가 읽어 prices/{key}에 실음).
+#   group = 지수·섹터·금리·환율·원자재·변동성 (주석 SSOT를 데이터로 — load_price_symbols가 읽어 prices/{key}에 실음).
 #   order = load 시 등장 순서(enumerate, 코드에서 부여) — 무순서 Firestore에서 web이 순서 복원. 여기 순서가 SSOT.
 #   source = fmp | fmp_treasury | yahoo (필수 — load_price_symbols가 모르는 값이면 fail-loud).
 # 수집: run_prices가 source별로 FMP/Yahoo client를 배선. 한 콜로 현재값 + 등락 + 최근 시계열(스냅샷 60봉 ≈ 5시간).
@@ -16,9 +16,11 @@
 #   subscription" → 코스닥·달러지수·WTI는 Yahoo 폴백. Brent/Gold는 FMP 가능하나 유가는 WTI 유지 요구.
 symbols:
   # ── 지수 ──
+  - {key: kospi,    symbol: "^KS11",  label: 코스피,       group: 지수,   source: yahoo}
   - {key: kosdaq,   symbol: "^KQ11",  label: 코스닥,       group: 지수,   source: yahoo}
   - {key: nasdaq,   symbol: "^IXIC",  label: 나스닥,       group: 지수,   source: fmp}
   - {key: sp500,    symbol: "^GSPC",  label: "S&P500",     group: 지수,   source: fmp}
+  - {key: dow,      symbol: "^DJI",   label: 다우존스,     group: 지수,   source: fmp}
   # ── 금리(미국채 수익률 %) ── FMP treasury-rates가 권위 소스(Yahoo 국채 심볼 대체).
   - {key: us2y,     symbol: "UST2Y",  label: "미국채 2년",  group: 금리,   source: fmp_treasury, treasury_key: year2}
   - {key: us10y,    symbol: "UST10Y", label: "미국채 10년", group: 금리,   source: fmp_treasury, treasury_key: year10}
@@ -26,9 +28,22 @@ symbols:
   # ── 환율 ── (FMP는 =X 접미사 없이 USDKRW·USDJPY. 달러지수는 FMP 미커버라 Yahoo 폴백.)
   - {key: usdkrw,   symbol: "USDKRW", label: 원/달러,      group: 환율,   source: fmp}
   - {key: usdjpy,   symbol: "USDJPY", label: 엔/달러,      group: 환율,   source: fmp}
+  - {key: eurusd,   symbol: "EURUSD", label: 유로/달러,    group: 환율,   source: fmp}
   - {key: dxy,      symbol: "DX-Y.NYB", label: 달러지수,   group: 환율,   source: yahoo}
   # ── 원자재 ── (FMP는 금=GCUSD. WTI는 FMP CLUSD 차단이라 Yahoo CL=F 폴백.)
   - {key: wti,      symbol: "CL=F",   label: WTI유가,      group: 원자재, source: yahoo}
   - {key: gold,     symbol: "GCUSD",  label: 금,           group: 원자재, source: fmp}
   # ── 변동성 ──
   - {key: vix,      symbol: "^VIX",   label: VIX변동성,    group: 변동성, source: fmp}
+  # ── GICS 섹터(11) ── 섹터 "지수"(^SIX*)는 FMP 구독 미커버(402)라 SPDR 섹터 ETF로 대체(동일 섹터 OHLC).
+  - {key: xlk,      symbol: "XLK",    label: 기술,         group: 섹터,   source: fmp}
+  - {key: xlf,      symbol: "XLF",    label: 금융,         group: 섹터,   source: fmp}
+  - {key: xlv,      symbol: "XLV",    label: 헬스케어,     group: 섹터,   source: fmp}
+  - {key: xly,      symbol: "XLY",    label: 자유소비재,   group: 섹터,   source: fmp}
+  - {key: xlp,      symbol: "XLP",    label: 필수소비재,   group: 섹터,   source: fmp}
+  - {key: xle,      symbol: "XLE",    label: 에너지,       group: 섹터,   source: fmp}
+  - {key: xli,      symbol: "XLI",    label: 산업재,       group: 섹터,   source: fmp}
+  - {key: xlu,      symbol: "XLU",    label: 유틸리티,     group: 섹터,   source: fmp}
+  - {key: xlb,      symbol: "XLB",    label: 소재,         group: 섹터,   source: fmp}
+  - {key: xlre,     symbol: "XLRE",   label: 부동산,       group: 섹터,   source: fmp}
+  - {key: xlc,      symbol: "XLC",    label: 커뮤니케이션, group: 섹터,   source: fmp}

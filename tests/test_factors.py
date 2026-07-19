@@ -20,27 +20,31 @@ def _fix(name):
 # ─────────────────────────────── SPECS / specs_for ───────────────────────────────
 
 def test_specs_cover_contract_collections():
-    # 계약(§1·§2)의 per-symbol 컬렉션이 전부 스펙에 있다 — 이름이 조용히 빠지면 안 된다.
+    # 수집 대상 컬렉션이 전부 스펙에 있다 — 이름이 조용히 빠지면 안 된다.
+    # grades_consensus는 제거됨(grades_history 월별 PIT가 커버).
     keys = {s.key for s in SPECS}
     assert {"ratios", "income", "balance", "cashflow", "prices_eod", "market_cap",
-            "grades_history", "profiles", "estimates", "price_targets", "grades_consensus"} == keys
+            "grades_history", "profiles", "estimates", "price_targets"} == keys
+    assert "grades_consensus" not in keys
 
 
 def test_specs_shapes_and_cadences_are_valid():
     for s in SPECS:
         assert s.shape in {"history", "asof", "snapshot"}
         assert s.cadence in {"daily", "weekly"}
-    # 비용 규칙(불변식): 백필 불가 §2(asof)만 daily — 매일 캡처가 필요하고 dedup-read가 없어 저렴.
-    # backfillable(history/snapshot)는 전부 weekly — 매일 전체이력 재조회 = Firestore read 비용 폭탄 회피.
-    assert {s.key for s in SPECS if s.cadence == "daily"} == {s.key for s in SPECS if s.shape == "asof"}
-    assert all(s.cadence == "weekly" for s in SPECS if s.shape != "asof")
+    # cadence는 "얼마나 자주 바뀌나"의 판단이라 shape와 기계적으로 묶이지 않는다(prices_eod·market_cap은
+    # history지만 매일 바뀌어 daily). 대신 매일 값이 바뀌는 것들이 daily에 있는지 확인한다.
+    daily = {s.key for s in SPECS if s.cadence == "daily"}
+    assert {"estimates", "prices_eod", "market_cap"} <= daily     # 매일 갱신 대상
+    assert {"income", "balance", "cashflow", "ratios"} & daily == set()   # 재무제표는 daily 아님
 
 
 def test_specs_for_selects_by_cadence():
-    # daily = §2 asof 캡처만(저렴). weekly = backfillable 전부.
-    assert {s.key for s in specs_for("daily")} == {s.key for s in SPECS if s.shape == "asof"}
-    assert all(s.shape == "asof" for s in specs_for("daily"))
-    assert "ratios" in {s.key for s in specs_for("weekly")}
+    # specs_for는 cadence로 정확히 거른다.
+    assert {s.key for s in specs_for("daily")} == {s.key for s in SPECS if s.cadence == "daily"}
+    assert {s.key for s in specs_for("weekly")} == {s.key for s in SPECS if s.cadence == "weekly"}
+    assert "prices_eod" in {s.key for s in specs_for("daily")}    # EOD 가격은 매일
+    assert "ratios" in {s.key for s in specs_for("weekly")}       # 재무비율은 주간
     assert len(specs_for("all")) == len(SPECS)
 
 

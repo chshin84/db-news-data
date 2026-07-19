@@ -35,26 +35,25 @@ class FactorSpec:
 
 # 수집 대상 SSOT — 이 리스트가 팩터 컬렉션(DuckDB 테이블)을 정한다.
 #
-# cadence는 비용으로 가른다(핵심):
-#   - history shape는 매 런 filter_new_ids_in로 **전체 이력을 통째 read**해 dedup한다. prices_eod는
-#     종목당 ~1,230행이라 1000종목이면 런당 ~123만 read — 매일 돌리면 Firestore read 비용이 폭발한다.
-#     그래서 backfillable history/snapshot(§1)는 전부 **weekly**(backfillable이라 매일 불필요).
-#   - asof(§2)는 dedup-read가 없고(캡처일 id로 새 문서 1개 write) backfill 불가라 **daily**로 매일 캡처.
+# cadence는 "얼마나 자주 값이 바뀌나"로 가른다(로컬 DuckDB라 dedup-read는 무료 — 남는 비용은 FMP 콜뿐):
+#   - daily : 매일 값이 바뀌는 것 — 컨센 추정치(as-of)·목표가·EOD 가격·시총. 매일 받아야 최신.
+#   - weekly: 실적 발표 때만 바뀌는 것 — 재무제표·등급 이력·프로필. 매일 콜은 새 값 없이 낭비.
 SPECS: list[FactorSpec] = [
-    # §1 백필 가능 — history(행별 문서). 전부 weekly(매일 전체이력 재조회 = read 비용 폭탄 회피).
+    # ── daily: 매일 갱신 ──
+    # asof(캡처일 스냅샷) — backfill 불가라 매일 캡처해 시계열(리비전) 축적.
+    FactorSpec("estimates", "analyst-estimates", "asof", "daily", {"period": "annual"}),
+    FactorSpec("price_targets", "price-target-consensus", "asof", "daily"),
+    # history지만 매일 새 값 — EOD 가격(refresh=배당조정 재계산 반영)·시총.
+    FactorSpec("prices_eod", "historical-price-eod/dividend-adjusted", "history", "daily", refresh=True),
+    FactorSpec("market_cap", "historical-market-capitalization", "history", "daily"),
+    # ── weekly: 실적 때만 바뀜(매일 콜은 낭비) ──
     FactorSpec("ratios", "ratios", "history", "weekly", {"period": "annual"}),
     FactorSpec("income", "income-statement", "history", "weekly", {"period": "annual"}),
     FactorSpec("balance", "balance-sheet-statement", "history", "weekly", {"period": "annual"}),
     FactorSpec("cashflow", "cash-flow-statement", "history", "weekly", {"period": "annual"}),
-    FactorSpec("prices_eod", "historical-price-eod/dividend-adjusted", "history", "weekly", refresh=True),
-    FactorSpec("market_cap", "historical-market-capitalization", "history", "weekly"),
-    FactorSpec("grades_history", "grades-historical", "history", "weekly"),
-    # §1 백필 가능 — snapshot(현재값)
+    FactorSpec("grades_history", "grades-historical", "history", "weekly"),   # 월별 등급수 PIT 시계열
     FactorSpec("profiles", "profile", "snapshot", "weekly"),
-    # §2 백필 불가 — asof(캡처일 스냅샷). dedup-read 없어 저렴 → daily로 매일 캡처(velocity 축적).
-    FactorSpec("estimates", "analyst-estimates", "asof", "daily", {"period": "annual"}),
-    FactorSpec("price_targets", "price-target-consensus", "asof", "daily"),
-    FactorSpec("grades_consensus", "grades-consensus", "asof", "daily"),
+    # grades_consensus(grades-consensus, daily 스냅샷)는 제거 — grades_history(월별 PIT)가 커버한다.
 ]
 
 ALLOWED_SHAPES = {"history", "asof", "snapshot"}

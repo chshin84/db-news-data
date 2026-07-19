@@ -29,7 +29,7 @@ def test_load_real_prices_yaml():
     assert all(isinstance(s, PriceSymbol) and s.symbol for s in syms)
 
 
-ALLOWED_GROUPS = {"지수", "금리", "환율", "원자재", "변동성"}
+ALLOWED_GROUPS = {"지수", "섹터", "금리", "환율", "원자재", "변동성"}
 
 
 def test_real_prices_yaml_every_symbol_has_valid_group():
@@ -60,10 +60,10 @@ def test_real_prices_yaml_treasury_mapping():
     assert (syms["us30y"].source, syms["us30y"].treasury_key) == ("fmp_treasury", "year30")
 
 
-def test_real_prices_yaml_yahoo_fallback_is_exactly_three():
-    # Yahoo 폴백은 FMP Premium 미커버 3종(kosdaq·dxy·wti)에만 — 조용히 늘거나 줄면 안 된다.
+def test_real_prices_yaml_yahoo_fallback_set():
+    # Yahoo 폴백은 FMP Premium 미커버 종목에만 — 조용히 늘거나 줄면 안 된다(kospi·kosdaq·dxy·wti).
     syms = load_price_symbols(str(REPO / "config" / "prices.yaml"))
-    assert {s.key for s in syms if s.source == "yahoo"} == {"kosdaq", "dxy", "wti"}
+    assert {s.key for s in syms if s.source == "yahoo"} == {"kospi", "kosdaq", "dxy", "wti"}
 
 
 def test_load_reads_source_and_treasury_key(tmp_path):

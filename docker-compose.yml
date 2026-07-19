@@ -1,0 +1,18 @@
+# 로컬 실행·테스트. .env로 비밀 주입. data/는 볼륨으로 영속(DuckDB 파일).
+services:
+  test:
+    build: { context: ., dockerfile: infra/Dockerfile }
+    command: pytest -q
+
+  # FMP 수집(로컬). .env에 FMP_API_KEY 필요. 예: docker compose run --rm factors
+  factors:
+    build: { context: ., dockerfile: infra/Dockerfile }
+    env_file: [.env]
+    volumes: ["./data:/app/data"]
+    command: python -m dbnews.entrypoints.run_factors
+
+  prices:
+    build: { context: ., dockerfile: infra/Dockerfile }
+    env_file: [.env]
+    volumes: ["./data:/app/data"]
+    command: python -m dbnews.entrypoints.run_prices

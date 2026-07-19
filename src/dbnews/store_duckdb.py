@@ -79,7 +79,7 @@ class DuckDBStore:
     def get_snapshot(self, collection: str, doc_id: str) -> dict:
         t = self._ensure(collection)
         r = self.con.execute(f'SELECT data FROM "{t}" WHERE id=?', [doc_id]).fetchone()
-        return json.loads(r[0]) if r else {}
+        return {"id": doc_id, **json.loads(r[0])} if r else {}
 
     def get_price(self, key: str) -> dict:
         return self.get_snapshot("prices", key)
@@ -87,15 +87,15 @@ class DuckDBStore:
     def get_docs(self, collection: str, *, symbol: str | None = None) -> list[dict]:
         t = self._ensure(collection)
         if symbol is None:
-            rows = self.con.execute(f'SELECT data FROM "{t}"').fetchall()
+            rows = self.con.execute(f'SELECT id, data FROM "{t}"').fetchall()
         else:
-            rows = self.con.execute(f'SELECT data FROM "{t}" WHERE symbol=?', [symbol]).fetchall()
-        return [json.loads(r[0]) for r in rows]
+            rows = self.con.execute(f'SELECT id, data FROM "{t}" WHERE symbol=?', [symbol]).fetchall()
+        return [{"id": r[0], **json.loads(r[1])} for r in rows]
 
     def get_bars(self, key: str) -> list[dict]:
         rows = self.con.execute(
-            'SELECT data FROM price_bars WHERE symbol=? ORDER BY ts', [key]).fetchall()
-        return [json.loads(r[0]) for r in rows]
+            'SELECT id, data FROM price_bars WHERE symbol=? ORDER BY ts', [key]).fetchall()
+        return [{"id": r[0], **json.loads(r[1])} for r in rows]
 
     def count(self, collection: str) -> int:
         t = self._ensure(collection)

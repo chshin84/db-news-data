@@ -109,12 +109,12 @@ def build_docs(spec: FactorSpec, symbol: str, raw, *, capture_date: str,
 
 def run_factor_pass(store, fetch, universe: list[str], specs: list[FactorSpec],
                     *, capture_date: str, fetched_at: str,
-                    rate_per_sec: float = 10.0, max_workers: int = 8) -> dict:
+                    per_minute: float = 600.0, max_workers: int = 8) -> dict:
     """universe × specs를 돌며 fetch→build_docs→store 적재. 반환={컬렉션: 쓴 수}.
 
-    fetch(spec, symbol) -> 파싱된 JSON(주입 HTTP). 스펙별로 universe fetch를 **동시+페이싱**한다
-    (paced_map, 초당 rate_per_sec건·최대 max_workers 스레드) — 순차 왕복지연(~4콜/s)을 벗어나 FMP 분당
-    한도 아래에서 처리량을 올린다. **fetch만 병렬**이고 store 적재는 메인 스레드 단일 writer라 경합이 없다.
+    fetch(spec, symbol) -> 파싱된 JSON(주입 HTTP). 스펙별로 universe fetch를 **동시+분당 윈도우 페이싱**한다
+    (paced_map, 분당 per_minute건·최대 max_workers 스레드) — 순차 왕복지연을 벗어나 FMP 분당 한도(750/분)
+    아래에서 처리량을 올린다. **fetch만 병렬**이고 store 적재는 메인 스레드 단일 writer라 경합이 없다.
     개별 (spec, symbol) 실패는 스킵(fail-soft — paced_map이 예외를 슬롯에 담아 반환).
     - history : 새 id만 save_docs(filter_new_ids_in로 dedup — 백필 write 비용 절감).
                 단 spec.refresh면 dedup 없이 전량 덮어쓰기(배당조정 재계산 반영).
@@ -123,7 +123,7 @@ def run_factor_pass(store, fetch, universe: list[str], specs: list[FactorSpec],
     counts: dict[str, int] = {}
     for spec in specs:
         raws = paced_map(lambda symbol: fetch(spec, symbol), universe,
-                         rate_per_sec=rate_per_sec, max_workers=max_workers)
+                         per_minute=per_minute, max_workers=max_workers)
         n = 0
         for symbol, raw in zip(universe, raws):
             if isinstance(raw, Exception):           # fetch 실패(네트워크/타임아웃/응답 이상) — 그 심볼만 스킵

@@ -1,10 +1,11 @@
-"""동시 실행 + 초당 호출 페이싱 — FMP 분당 한도(750/분=12.5/s) 아래로 처리량을 올린다.
+"""동시 실행 + 분당 윈도우 레이트 — FMP 분당 한도(750/분) 아래 안전방으로 처리량을 올린다.
 
-순차 fetch는 왕복 지연에 묶여 ~4콜/s가 한계다(1콜 ~0.25s). HTTP는 I/O 대기라, 스레드풀로 여러 콜을
-동시에 띄우면 처리량이 오른다. 다만 무제한 동시성은 레이트리밋(429)을 부르니, 토큰버킷 페이서로 전체
-호출을 rate_per_sec로 제한한다(안전방). I/O만 병렬화하고 결과는 입력 순서로 돌려줘, 호출부가 순서대로
-단일 writer(DuckDB)로 적재하게 한다 — 쓰기 경합이 없다. 개별 호출 예외는 결과 슬롯에 담아 반환한다
-(fail-soft — 호출부가 슬롯별로 처리).
+순차 fetch는 왕복 지연에 묶여 느리다(1콜 ~0.25s). HTTP는 I/O 대기라 스레드풀로 동시에 띄우면 처리량이
+오른다. 무제한 동시성은 레이트리밋(429)을 부르니, **분당 고정 윈도우** 레이터로 60초당 per_minute건까지만
+허용한다(기본 600 = 750 한도 아래 안전방). 초당 스페이싱보다 타이밍 연산·지터가 적다 — 윈도우 안에서는
+대기 없이 진행하고, 예산을 소진하면 다음 윈도우까지만 잔다. I/O만 병렬화하고 결과는 입력 순서로 돌려줘
+호출부가 순서대로 단일 writer(DuckDB)로 적재하게 한다(쓰기 경합 없음). 개별 호출 예외는 결과 슬롯에
+담아 반환한다(fail-soft).
 """
 from __future__ import annotations
 import threading
@@ -13,33 +14,44 @@ from concurrent.futures import ThreadPoolExecutor
 
 
 class _Pacer:
-    """토큰버킷(간격 페이싱) — acquire마다 rate_per_sec 간격의 다음 슬롯을 배정하고 그때까지 잔다.
-    슬롯 계산만 락으로 감싸고 sleep은 락 밖에서 해, 여러 스레드가 서로 다른 슬롯으로 스태거된다."""
-    def __init__(self, rate_per_sec: float):
-        self._interval = 1.0 / rate_per_sec if rate_per_sec and rate_per_sec > 0 else 0.0
+    """분당 고정 윈도우 — 60초 윈도우마다 최대 per_minute건 허용, 소진되면 다음 윈도우까지 대기.
+    윈도우 경계 계산만 락으로 감싸고 sleep은 락 밖에서 한다."""
+    def __init__(self, per_minute: float, window_sec: float = 60.0):
+        self._max = per_minute
+        self._window = window_sec
         self._lock = threading.Lock()
-        self._next = 0.0
+        self._start = 0.0
+        self._count = 0
+        self._started = False
 
     def wait(self) -> None:
-        if not self._interval:
+        if not self._max or self._max <= 0:
             return
-        with self._lock:
-            slot = max(time.monotonic(), self._next)
-            self._next = slot + self._interval
-        delay = slot - time.monotonic()
-        if delay > 0:
-            time.sleep(delay)
+        while True:
+            with self._lock:
+                now = time.monotonic()
+                if not self._started or now - self._start >= self._window:
+                    self._start = now          # 새 윈도우 시작
+                    self._count = 0
+                    self._started = True
+                if self._count < self._max:
+                    self._count += 1
+                    return                     # 이 윈도우 예산 안 — 대기 없이 진행
+                resume = self._start + self._window
+            delay = resume - time.monotonic()  # 예산 소진 — 다음 윈도우까지(락 밖에서 sleep)
+            if delay > 0:
+                time.sleep(delay)
 
 
-def paced_map(fn, items, *, rate_per_sec: float, max_workers: int) -> list:
-    """items 각각에 fn(item)을 동시(최대 max_workers 스레드) 실행하되, 전체 호출을 rate_per_sec로 페이싱.
+def paced_map(fn, items, *, per_minute: float, max_workers: int) -> list:
+    """items 각각에 fn(item)을 동시(최대 max_workers 스레드) 실행하되, 전체 호출을 분당 per_minute건으로 제한.
 
     반환 = items 순서에 정렬된 결과 리스트(ThreadPoolExecutor.map은 순서 보존). fn이 예외를 던지면 그
     자리에 예외 객체를 담는다(fail-soft — 호출부가 isinstance(r, Exception)로 걸러 처리)."""
     items = list(items)
     if not items:
         return []
-    pacer = _Pacer(rate_per_sec)
+    pacer = _Pacer(per_minute)
 
     def _one(it):
         pacer.wait()

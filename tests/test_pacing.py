@@ -5,7 +5,7 @@ from dbnews.collect.pacing import paced_map
 
 
 def test_paced_map_preserves_input_order():
-    assert paced_map(lambda x: x * 2, [1, 2, 3, 4], rate_per_sec=1000, max_workers=4) == [2, 4, 6, 8]
+    assert paced_map(lambda x: x * 2, [1, 2, 3, 4], per_minute=1_000_000, max_workers=4) == [2, 4, 6, 8]
 
 
 def test_paced_map_captures_exceptions_per_item():
@@ -14,12 +14,12 @@ def test_paced_map_captures_exceptions_per_item():
             raise ValueError("boom")
         return x
 
-    res = paced_map(f, [1, 2, 3], rate_per_sec=1000, max_workers=4)
+    res = paced_map(f, [1, 2, 3], per_minute=1_000_000, max_workers=4)
     assert res[0] == 1 and isinstance(res[1], ValueError) and res[2] == 3   # 예외는 그 자리에 객체로
 
 
 def test_paced_map_empty():
-    assert paced_map(lambda x: x, [], rate_per_sec=10, max_workers=4) == []
+    assert paced_map(lambda x: x, [], per_minute=600, max_workers=4) == []
 
 
 def test_paced_map_runs_concurrently_faster_than_sequential():
@@ -28,7 +28,7 @@ def test_paced_map_runs_concurrently_faster_than_sequential():
         return x
 
     t = time.monotonic()
-    res = paced_map(slow, list(range(8)), rate_per_sec=1000, max_workers=8)
+    res = paced_map(slow, list(range(8)), per_minute=1_000_000, max_workers=8)
     elapsed = time.monotonic() - t
     assert res == list(range(8))
     assert elapsed < 0.5        # 순차면 0.8s+, 8워커 동시면 ~0.1s (느슨한 상한)

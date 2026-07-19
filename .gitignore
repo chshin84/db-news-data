@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.env
+.pytest_cache/
+# DuckDB 파일(영구 데이터 — 커밋 안 함)
+data/*.duckdb
+data/*.duckdb.wal
+data/*.duckdb.tmp/

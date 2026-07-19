@@ -31,8 +31,9 @@ def _watermark(store, table: str, field: str = "fetched_at"):
 
 
 def sync_collection(store, fs_client, fs_coll: str, local_coll: str,
-                    *, ts_field: str = "fetched_at", batch: int = 2000) -> int:
-    """fs_coll(클라우드) → local_coll(DuckDB). 워터마크 이후만. 반환=적재 문서 수."""
+                    *, ts_field: str = "fetched_at", batch: int = 2000,
+                    limit: int | None = None) -> int:
+    """fs_coll(클라우드) → local_coll(DuckDB). 워터마크 이후만. limit=pull 상한(테스트용). 반환=적재 수."""
     wm = _watermark(store, local_coll, ts_field)
     col = fs_client.collection(fs_coll)
     if wm is not None:
@@ -44,6 +45,8 @@ def sync_collection(store, fs_client, fs_coll: str, local_coll: str,
             q = col.where(ts_field, ">", wm_dt).order_by(ts_field)
     else:
         q = col.order_by(ts_field)
+    if limit:
+        q = q.limit(limit)
     n, docs = 0, []
     for snap in q.stream():
         d = _isoify(snap.to_dict() or {})
@@ -58,10 +61,11 @@ def sync_collection(store, fs_client, fs_coll: str, local_coll: str,
     return n
 
 
-def sync_news(store, fs_client) -> dict:
+def sync_news(store, fs_client, *, limit: int | None = None) -> dict:
     """뉴스(items) + 임베딩 벡터(item_vectors)를 DuckDB로 pull. 반환={컬렉션: 수}."""
     return {
-        "news": sync_collection(store, fs_client, "items", "news", ts_field="fetched_at"),
+        "news": sync_collection(store, fs_client, "items", "news",
+                                ts_field="fetched_at", limit=limit),
         "item_vectors": sync_collection(store, fs_client, "item_vectors", "item_vectors",
-                                        ts_field="embedded_at"),
+                                        ts_field="embedded_at", limit=limit),
     }

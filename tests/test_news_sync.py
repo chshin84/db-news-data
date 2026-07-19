@@ -22,6 +22,8 @@ class _Query:
         return self
     def where(self, *_a, **_k):       # 위치·키워드 both(FieldFilter 폴백 대응)
         return self
+    def limit(self, *_a, **_k):
+        return self
     def stream(self):
         return iter(self._snaps)
 

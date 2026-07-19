@@ -140,6 +140,28 @@ def test_run_factor_pass_history_writes_only_new_rows():
     assert first == {"income": 1} and second == {"income": 0}    # dedup — 같은 행 재적재 안 함
 
 
+# 배당조정 가격은 분할·신규배당 때 과거 전체가 재조정된다 — refresh 스펙은 같은 날짜 행을
+# 새 조정값으로 덮어써야 한다(dedup으로 스킵하면 과거가 stale해져 조정 지점에서 시계열이 끊긴다).
+PRICES_EOD = FactorSpec("prices_eod", "historical-price-eod/dividend-adjusted",
+                        "history", "weekly", refresh=True)
+
+
+def test_run_factor_pass_refresh_overwrites_history_rows():
+    store = _Store()
+    run_factor_pass(store, _fetch({"prices_eod": [{"date": "2026-07-17", "adjClose": 100}]}),
+                    ["A"], [PRICES_EOD], capture_date=CAP, fetched_at=FA)
+    counts = run_factor_pass(store, _fetch({"prices_eod": [{"date": "2026-07-17", "adjClose": 50}]}),
+                             ["A"], [PRICES_EOD], capture_date=CAP, fetched_at=FA)   # 분할 후 재조정
+    assert store.docs["prices_eod"]["A__20260717"]["adjClose"] == 50   # 과거 행이 새 조정값으로 덮어써짐
+    assert counts == {"prices_eod": 1}                                 # refresh는 매 런 전량 write
+
+
+def test_prices_eod_spec_uses_refresh():
+    # 배당조정 재계산 반영은 prices_eod에만 적용한다(재무제표·등급 이력은 확정값이라 dedup 유지).
+    assert next(s for s in SPECS if s.key == "prices_eod").refresh is True
+    assert all(not s.refresh for s in SPECS if s.key != "prices_eod")
+
+
 def test_run_factor_pass_one_failure_does_not_block_others():
     store = _Store()
 

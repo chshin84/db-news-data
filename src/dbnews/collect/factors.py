@@ -28,6 +28,9 @@ class FactorSpec:
     cadence: str                    # "daily" | "weekly" — 엔트리포인트가 선택
     params: dict = field(default_factory=dict)   # 심볼 외 고정 파라미터(period=annual 등)
     date_field: str = "date"        # history에서 행의 날짜 필드
+    refresh: bool = False           # history 전량 덮어쓰기(dedup 안 함). 과거 값이 재계산되는 시계열용
+                                    # — 배당조정 가격은 분할·신규배당 때 과거 전체가 재조정되므로 새 날짜만
+                                    # 붙이면 조정 지점에서 시계열이 끊긴다. refresh면 매 런 전체를 덮어써 재조정 반영.
 
 
 # 수집 대상 SSOT — 이 리스트가 팩터 컬렉션(DuckDB 테이블)을 정한다.
@@ -43,7 +46,7 @@ SPECS: list[FactorSpec] = [
     FactorSpec("income", "income-statement", "history", "weekly", {"period": "annual"}),
     FactorSpec("balance", "balance-sheet-statement", "history", "weekly", {"period": "annual"}),
     FactorSpec("cashflow", "cash-flow-statement", "history", "weekly", {"period": "annual"}),
-    FactorSpec("prices_eod", "historical-price-eod/dividend-adjusted", "history", "weekly"),
+    FactorSpec("prices_eod", "historical-price-eod/dividend-adjusted", "history", "weekly", refresh=True),
     FactorSpec("market_cap", "historical-market-capitalization", "history", "weekly"),
     FactorSpec("grades_history", "grades-historical", "history", "weekly"),
     # §1 백필 가능 — snapshot(현재값)
@@ -109,6 +112,7 @@ def run_factor_pass(store, fetch, universe: list[str], specs: list[FactorSpec],
 
     fetch(spec, symbol) -> 파싱된 JSON(주입 HTTP). 개별 (spec, symbol) 실패는 스킵(fail-soft).
     - history : 새 id만 save_docs(filter_new_ids_in로 dedup — 백필 write 비용 절감).
+                단 spec.refresh면 dedup 없이 전량 덮어쓰기(배당조정 재계산 반영 — 아래 참조).
     - asof    : save_docs(같은 캡처일 id 덮어씀 — 하루 중 재실행 멱등).
     - snapshot: save_snapshot(symbol 덮어쓰기).
     delay_s: 콜 간 지연(FMP 750콜/분 레이트리밋 대응 — 엔트리포인트가 주입)."""
@@ -133,8 +137,11 @@ def run_factor_pass(store, fetch, universe: list[str], specs: list[FactorSpec],
                     store.save_snapshot(spec.key, d["id"], {k: v for k, v in d.items() if k != "id"})
                     n += 1
             elif spec.shape == "history":
-                new = set(store.filter_new_ids_in(spec.key, [d["id"] for d in docs]))
-                n += store.save_docs(spec.key, [d for d in docs if d["id"] in new])
+                if spec.refresh:                     # 전량 덮어쓰기 — 과거 행의 재조정값 반영(배당조정 가격)
+                    n += store.save_docs(spec.key, docs)
+                else:                                # dedup — 확정 이력(재무제표·등급)은 새 행만
+                    new = set(store.filter_new_ids_in(spec.key, [d["id"] for d in docs]))
+                    n += store.save_docs(spec.key, [d for d in docs if d["id"] in new])
             else:                                    # asof
                 n += store.save_docs(spec.key, docs)
         counts[spec.key] = n

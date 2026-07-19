@@ -16,3 +16,21 @@ services:
     env_file: [.env]
     volumes: ["./data:/app/data"]
     command: python -m dbnews.entrypoints.run_prices
+
+  # 클라우드 뉴스 pull. ADC 필요 — gcloud auth application-default login 후 아래 볼륨으로 마운트.
+  news-sync:
+    build: { context: ., dockerfile: infra/Dockerfile }
+    env_file: [.env]
+    volumes:
+      - "./data:/app/data"
+      - "${APPDATA}/gcloud:/root/.config/gcloud:ro"   # Windows ADC 경로(홈 PC)
+    command: python -m dbnews.entrypoints.run_news_sync
+
+  # 1일 1회 전체(뉴스 pull + FMP factors + prices). 홈 PC 작업 스케줄러가 이걸 호출.
+  daily:
+    build: { context: ., dockerfile: infra/Dockerfile }
+    env_file: [.env]
+    volumes:
+      - "./data:/app/data"
+      - "${APPDATA}/gcloud:/root/.config/gcloud:ro"
+    command: python -m dbnews.entrypoints.run_daily

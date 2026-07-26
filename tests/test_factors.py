@@ -1,11 +1,13 @@
 """팩터·펀더멘털 수집 엔진 — 스펙 선택·문서 빌드·shape별 디스패치. HTTP 주입(fake)이라 네트워크 불요."""
 import json
+import time
 from pathlib import Path
 
 import pytest
 
 from dbnews.collect.factors import (FactorSpec, SPECS, TRUNCATING_ENDPOINTS,
                                        specs_for, build_docs, run_factor_pass)
+from dbnews.collect.pacing import _Pacer
 
 REPO = Path(__file__).resolve().parents[1]
 FIX = REPO / "tests" / "fixtures"
@@ -29,6 +31,29 @@ def test_specs_cover_contract_collections():
             "prices_eod", "market_cap",
             "grades_history", "profiles", "estimates", "estimates_q", "price_targets"} == keys
     assert "grades_consensus" not in keys
+
+
+def test_run_factor_pass_shares_one_rate_budget_across_specs():
+    """레이트 예산은 실행 전체에서 하나다 — 스펙마다 페이서를 새로 만들면 윈도우가 리셋돼 경계에서 넘친다.
+
+    실측(2026-07-26 전량 패스): 스펙마다 리셋된 탓에 앞 스펙의 잔여 400콜과 다음 스펙의 첫 600콜이 한
+    윈도우에 겹쳐 1,000콜이 들어갔고, FMP 한도 750을 넘긴 250콜이 스펙마다 429로 잘려 나갔다.
+    기대 개수를 박지 않고 '한 윈도우 예산을 넘지 않는다'는 불변식으로 검증한다."""
+    budget, window = 4, 0.4
+    specs = [FactorSpec(f"tbl{i}", "ep", "history", "daily") for i in range(3)]
+    universe = ["A", "B", "C"]                      # 3 스펙 × 3 심볼 = 9콜, 예산은 윈도우당 4
+    stamps = []
+    start = time.monotonic()
+
+    def fetch(spec, symbol):
+        stamps.append(time.monotonic() - start)
+        return [{"date": "2026-01-01", "value": 1}]
+
+    run_factor_pass(_Store(), fetch, universe, specs, capture_date=CAP, fetched_at=FA,
+                    pacer=_Pacer(per_minute=budget, window_sec=window), max_workers=2)
+    in_first_window = sum(1 for t in stamps if t < window)
+    assert len(stamps) == len(specs) * len(universe)     # 전부 실행되긴 한다
+    assert in_first_window <= budget, f"첫 윈도우에 {in_first_window}콜 — 예산 {budget} 초과"
 
 
 def test_spec_keys_are_unique():

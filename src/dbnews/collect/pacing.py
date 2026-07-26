@@ -43,15 +43,24 @@ class _Pacer:
                 time.sleep(delay)
 
 
-def paced_map(fn, items, *, per_minute: float, max_workers: int) -> list:
-    """items 각각에 fn(item)을 동시(최대 max_workers 스레드) 실행하되, 전체 호출을 분당 per_minute건으로 제한.
+def paced_map(fn, items, *, per_minute: float | None = None, max_workers: int,
+              pacer: "_Pacer | None" = None) -> list:
+    """items 각각에 fn(item)을 동시(최대 max_workers 스레드) 실행하되, 호출을 분당 per_minute건으로 제한.
+
+    **pacer를 넘기면 그 예산을 함께 쓴다.** 여러 번 나눠 부르면서 한도를 지켜야 할 때 필요하다 — 호출마다
+    새 페이서를 만들면 60초 윈도우가 리셋돼 경계에서 한도의 두 배까지 나갈 수 있다(실측 2026-07-26:
+    앞 호출의 잔여 400콜과 다음 호출의 첫 600콜이 한 윈도우에 겹쳐 1,000콜이 들어가 FMP 750 한도를
+    250콜 초과했고, 그만큼 429로 잘렸다). pacer를 안 넘기면 이 호출만의 페이서를 새로 만든다.
 
     반환 = items 순서에 정렬된 결과 리스트(ThreadPoolExecutor.map은 순서 보존). fn이 예외를 던지면 그
     자리에 예외 객체를 담는다(fail-soft — 호출부가 isinstance(r, Exception)로 걸러 처리)."""
     items = list(items)
     if not items:
         return []
-    pacer = _Pacer(per_minute)
+    if pacer is None:
+        if per_minute is None:
+            raise ValueError("per_minute이나 pacer 중 하나는 있어야 한다")
+        pacer = _Pacer(per_minute)
 
     def _one(it):
         pacer.wait()

@@ -1,6 +1,6 @@
 """팩터·펀더멘털 수집 엔진 — 다운스트림 백테스트 seam. DuckDB 테이블별 적재(스토어가 주입).
 
-계약의 per-symbol 컬렉터 14개는 구조가 셋 중 하나다. 그래서 컬렉터마다 모듈을 만들지 않고
+per-symbol 컬렉터들은 구조가 셋 중 하나다(개수의 SSOT는 아래 SPECS). 그래서 컬렉터마다 모듈을 만들지 않고
 **선언적 스펙(FactorSpec) + 제네릭 엔진**으로 짠다(DRY). HTTP는 주입(테스트 fake) — 이 모듈은
 FMP 응답을 계약 문서 shape로 옮기는 것만 한다(파생 지표는 다운스트림 몫 — 스키마 그대로 저장).
 
@@ -8,7 +8,7 @@ shape:
   - history  : 응답 리스트의 각 행 = 문서 1개. id={symbol}__{행의 date}. 백필 히스토리(재무제표·
                비율·배당조정가·시총·등급이력). 새 행만 write(filter_new_ids_in).
   - asof     : 응답 전체 = 문서 1개. id={symbol}__{캡처일}. §2 백필 불가(추정치·목표가·등급분포)를
-               '지금 as-of' 캡처. FMP는 과거값을 안 줘 주간 스냅샷해야 velocity가 산다.
+               '지금 as-of' 캡처. FMP는 과거값을 안 줘 캡처한 그 시점만 남는다(캡처 주기는 아래 cadence 주석).
   - snapshot : 응답 전체 = 문서 1개. id={symbol} 덮어쓰기. 현재값(profile).
 """
 from __future__ import annotations
@@ -36,16 +36,20 @@ class FactorSpec:
 
 # 수집 대상 SSOT — 이 리스트가 팩터 컬렉션(DuckDB 테이블)을 정한다.
 #
-# cadence는 "얼마나 자주 값이 바뀌나"로 가른다(로컬 DuckDB라 dedup-read는 무료 — 남는 비용은 FMP 콜뿐):
-#   - daily : 매일 값이 바뀌는 것 — 컨센 추정치(as-of)·목표가·EOD 가격·시총. 매일 받아야 최신.
-#   - weekly: 실적 발표 때만 바뀌는 것 — 재무제표·등급 이력·프로필. 매일 콜은 새 값 없이 낭비.
+# cadence는 "얼마나 자주 값이 바뀌나"로 스펙을 분류한다(로컬 DuckDB라 dedup-read는 무료 — 남는 비용은 FMP 콜뿐):
+#   - daily : 매일 값이 바뀌는 것 — 컨센 추정치(as-of)·목표가·EOD 가격·시총.
+#   - weekly: 실적 발표 때만 바뀌는 것 — 재무제표·등급 이력·프로필.
+# **운영 정책은 매일 전량 수집이다** — run_daily가 run_factors를 인자 없이 부르고 그 기본값이 cadence=all이라
+# 분류와 무관하게 전 스펙을 매일 받는다. cadence는 스펙의 성격을 적어두는 분류로만 남아 있고 운영 경로에서
+# 선택되지 않는다(specs_for는 --cadence를 준 수동 실행에서만 갈라진다).
 SPECS: list[FactorSpec] = [
     # ── daily: 매일 갱신 ──
     # asof(캡처일 스냅샷) — backfill 불가라 매일 캡처해 시계열(리비전) 축적.
     FactorSpec("estimates", "analyst-estimates", "asof", "daily", {"period": "annual"}),
     FactorSpec("price_targets", "price-target-consensus", "asof", "daily"),
     # history지만 매일 새 값 — EOD 가격·시총.
-    # prices_eod는 refresh=전량 덮어쓰기(분할·배당 재조정 반영). 쓰기가 Arrow 벌크라 1.2M도 ~2초라 매일 가능.
+    # prices_eod는 refresh=전량 덮어쓰기(분할·배당 재조정 반영). 쓰기가 Arrow 벌크라 매일 전량도 감당된다
+    # (다만 이 경로는 심볼별로 나눠 쓰므로 단일 대량 삽입보다는 느리다 — 정밀 수치는 여기 박지 않는다).
     FactorSpec("prices_eod", "historical-price-eod/dividend-adjusted", "history", "daily", refresh=True),
     FactorSpec("market_cap", "historical-market-capitalization", "history", "daily"),
     # ── weekly: 실적 때만 바뀜(매일 콜은 낭비) ──

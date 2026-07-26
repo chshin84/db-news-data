@@ -1,6 +1,6 @@
 """DuckDB 훑어보기 — 테이블별 행 수 + 샘플 몇 건. `docker compose run --rm peek`.
 
-가장 가벼운 확인 도구(설치 불요). 상세 탐색은 README의 DuckDB CLI/DBeaver 참고.
+가장 가벼운 확인 도구(설치 불요). 상세 탐색은 DuckDB CLI나 GUI 클라이언트로 data/store.duckdb를 직접 연다.
 """
 from __future__ import annotations
 import os

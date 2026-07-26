@@ -1,19 +1,20 @@
 # 가격 데이터 수집 대상 (SSOT) — FMP + Yahoo 하이브리드, 5분봉 스트림. 소비자: collect/prices.py
 #
-# 목적: 다운스트림 적재용 5분봉 스트림(price_bars/) + 웹 확인용 최신 스냅샷(prices/{key}).
-# 소스 전환(2026-07-13): 주 소스 FMP stable REST(5분봉), FMP Premium 미커버 3종만 Yahoo 폴백.
+# 목적: 다운스트림 적재용 5분봉 스트림(price_bars/) + 확인용 최신 스냅샷(prices/{key}).
+# 소스 전환(2026-07-13): 주 소스 FMP stable REST(5분봉), FMP Premium 미커버 종목만 Yahoo 폴백
+#   (어느 종목인지는 아래 symbols의 source 필드가 SSOT).
 #   - fmp          : FMP historical-chart/5min(인트라데이 OHLCV). 헤더 apikey(FMP_API_KEY).
 #   - fmp_treasury : FMP treasury-rates에서 미국채 수익률 도출(권위 소스, 5분봉 없어 일봉 1바/일).
 #                    treasury_key=year2/year10/year30.
 #   - yahoo        : Yahoo Finance chart(interval=5m, 무키·UA). FMP Premium 미커버(kospi·kosdaq·dxy·wti) 폴백.
 #
 # 계약: {key(prices/{key} 문서), symbol(소스 심볼), label, group(분류), source, treasury_key?}.
-#   group = 지수·섹터·금리·환율·원자재·변동성 (주석 SSOT를 데이터로 — load_price_symbols가 읽어 prices/{key}에 실음).
-#   order = load 시 등장 순서(enumerate, 코드에서 부여) — 무순서 Firestore에서 web이 순서 복원. 여기 순서가 SSOT.
+#   group = 지수·섹터·금리·환율·원자재·변동성 (어휘 SSOT는 collect/prices.py의 ALLOWED_GROUPS — 모르는 값이면 fail-loud).
+#   order = load 시 등장 순서(enumerate, 코드에서 부여) — 다운스트림이 표시 순서를 복원한다. 여기 순서가 SSOT.
 #   source = fmp | fmp_treasury | yahoo (필수 — load_price_symbols가 모르는 값이면 fail-loud).
 # 수집: run_prices가 source별로 FMP/Yahoo client를 배선. 한 콜로 현재값 + 등락 + 최근 시계열(스냅샷 60봉 ≈ 5시간).
 #   FMP 미커버 실측(2026-07-13): ^KQ11·^KS11·DXY·^DXY·CLUSD 모두 "not available under your current
-#   subscription" → 코스닥·달러지수·WTI는 Yahoo 폴백. Brent/Gold는 FMP 가능하나 유가는 WTI 유지 요구.
+#   subscription" → 코스피·코스닥·달러지수·WTI는 Yahoo 폴백. Brent/Gold는 FMP 가능하나 유가는 WTI 유지 요구.
 symbols:
   # ── 지수 ──
   - {key: kospi,    symbol: "^KS11",  label: 코스피,       group: 지수,   source: yahoo}

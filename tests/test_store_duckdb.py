@@ -56,3 +56,28 @@ def test_bars_dedup_and_ordered(store):
 def test_bad_collection_name_fails_loud(store):
     with pytest.raises(ValueError, match="컬렉션명"):
         store.save_docs("bad; DROP", [{"id": "x"}])
+
+
+def test_intra_batch_duplicate_id_keeps_first_and_returns_input_count(store):
+    """한 번의 호출 안에 같은 id가 두 번이면 먼저 온 행이 남고, 반환값은 입력 문서 수다.
+    배치 간 덮어쓰기(test_insert_or_replace_idempotent)와 규칙이 다르다 — 호출자가 알아야 할 계약."""
+    n = store.save_docs("income", [{"id": "A__1", "symbol": "A", "revenue": 1},
+                                   {"id": "A__1", "symbol": "A", "revenue": 2}])
+    assert n == 2                                   # 반환값 = 입력 수(실제 적재 행수가 아니다)
+    assert store.count("income") == 1
+    assert store.get_snapshot("income", "A__1")["revenue"] == 1     # 먼저 온 행이 이긴다
+
+
+def test_save_docs_survives_non_string_key_fields(store):
+    """id·symbol·ts·fetched_at에 문자열이 아닌 값이 와도 배치가 죽지 않는다.
+
+    Arrow 벌크 경로는 이 넷을 문자열 컬럼에 그대로 실으므로, 캐스팅이 없으면 이상 타입 한 건이
+    ArrowTypeError로 같은 배치의 정상 문서까지 전부 유실시킨다(news_sync는 클라우드 문서를 필드 검증
+    없이 넘긴다). 원본 값은 data JSON에 비파괴로 남아야 한다."""
+    n = store.save_docs("news", [
+        {"id": "ok1", "symbol": "AAPL", "date": "2026-07-20", "title": "정상"},
+        {"id": 12345, "symbol": ["LIST"], "date": 1767225600, "fetched_at": 42, "title": "이상"}])
+    assert n == 2
+    assert store.count("news") == 2                 # 정상 문서가 함께 유실되지 않는다
+    odd = store.get_snapshot("news", "12345")
+    assert odd["symbol"] == ["LIST"] and odd["date"] == 1767225600   # 원본 타입은 JSON에 보존

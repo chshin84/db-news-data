@@ -1,7 +1,8 @@
 """FMP + Yahoo 하이브리드 가격 수집(5분봉) → DuckDB(로컬). newsstore run_prices의 로컬 판.
 
 수집 로직(collect/prices)은 그대로 재사용하고 스토어만 DuckDB로. FMP stable REST(헤더 apikey),
-Premium 미커버 3종(kosdaq·dxy·wti)만 Yahoo 5m 폴백, 미국채는 treasury-rates 일봉. 심볼 SSOT=config/prices.yaml.
+Premium 미커버 종목만 Yahoo 5m 폴백(명단은 config/prices.yaml의 source 필드), 미국채는 treasury-rates
+일봉. 심볼 SSOT=config/prices.yaml.
 """
 from __future__ import annotations
 import argparse

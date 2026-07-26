@@ -1,16 +1,17 @@
 """가격 데이터 수집 — FMP + Yahoo 하이브리드로 5분봉(인트라데이) 스트림을 수집한다.
 
-목적: 다운스트림 적재용 원천 5분봉 스트림 + 웹 확인용 최신 스냅샷. SSOT는 config/prices.yaml.
+목적: 다운스트림 적재용 원천 5분봉 스트림 + 확인용 최신 스냅샷. SSOT는 config/prices.yaml.
 HTTP는 주입(테스트 fake) — 이 모듈은 응답 파싱·오케스트레이션만. 소스는 심볼별로 셋 중 하나다:
   - fmp          : FMP historical-chart/5min(인트라데이 OHLCV). 지수·환율·원자재·변동성.
   - fmp_treasury : FMP treasury-rates에서 수익률 도출(year2/10/30). 미국채는 5분봉이 없어 **일봉 1바/일**.
-  - yahoo        : Yahoo Finance chart(interval=5m, 무키·UA). FMP Premium 미커버 3종(kosdaq·dxy·wti) 폴백.
+  - yahoo        : Yahoo Finance chart(interval=5m, 무키·UA). FMP Premium 미커버 종목 폴백
+                   (어느 종목인지는 config/prices.yaml의 source 필드가 SSOT).
 엔트리포인트(run_prices)가 FMP client(헤더 apikey)와 Yahoo client(UA)를 배선한다.
 
 저장(두 갈래):
   - price_bars/{key}__{ts} : 바 하나당 문서(완전 스트림). 새 바만 write(filter_new_bar_ids로 dedup).
     멱등 — 겹쳐 받은 바는 같은 id라 재적재 안 함. DuckDB는 TTL 없음(집 DB=영구 보관).
-  - prices/{key}           : 최신 스냅샷(값+최근 시계열) — 웹 확인 UI가 읽는다. 매 패스 덮어쓰기.
+  - prices/{key}           : 최신 스냅샷(값+최근 시계열) — 소비자는 이 레포 밖 다운스트림. 매 패스 덮어쓰기.
 
 market-data-integrity: 각 5분봉의 close는 그 봉 자체의 종가라 stale-라이브 오답이 없다. 스냅샷에는
 신선도(fetched_at)·상식범위 flags(비파괴)를 실어 조용히 틀린 데이터를 검문소가 잡게 한다.
@@ -27,6 +28,9 @@ import yaml
 log = logging.getLogger("dbnews.collect.prices")
 
 ALLOWED_SOURCES = {"fmp", "fmp_treasury", "yahoo"}   # config/prices.yaml source 화이트리스트
+# group 어휘 SSOT — 이 레포에 CI가 없어 yaml만 고쳐도 운영에 반영되므로, 테스트가 아니라 로더가 막는다.
+# 오타를 통과시키면 그 심볼에서만 상식범위 검사가 소리 없이 꺼진다(RANGE_PCT_LIMIT 조회 실패).
+ALLOWED_GROUPS = {"지수", "섹터", "금리", "환율", "원자재", "변동성"}
 
 
 @dataclass(frozen=True)
@@ -34,8 +38,8 @@ class PriceSymbol:
     key: str            # 내부 id — prices/{key} 문서, price_bars id 접두
     symbol: str         # 소스 심볼(fmp: ^GSPC·USDKRW·GCUSD, yahoo: ^KQ11·CL=F, treasury: 표시용)
     label: str
-    group: str | None = None            # 분류(지수·금리·환율·원자재·변동성) — 프로즌 계약, IMP-web 소비.
-    order: int | None = None            # yaml 등장 순서(load enumerate) — 무순서 Firestore에서 web이 순서 복원.
+    group: str | None = None            # 분류(ALLOWED_GROUPS) — 프로즌 계약, 소비자는 이 레포 밖 다운스트림.
+    order: int | None = None            # yaml 등장 순서(load enumerate) — 다운스트림이 표시 순서를 복원하는 용도.
     source: str = "fmp"                 # fmp | fmp_treasury | yahoo — fetch/parse 디스패치 근거.
     treasury_key: str | None = None     # source=fmp_treasury일 때 treasury-rates 응답의 키(year2 등).
 
@@ -43,8 +47,8 @@ class PriceSymbol:
 def load_price_symbols(path: str) -> list[PriceSymbol]:
     """config/prices.yaml 로드 + fail-loud(키 중복·필수필드 누락·모르는 source).
 
-    group은 yaml에서 그대로 읽는다(주석 SSOT를 데이터로 — VIX=변동성·달러지수=환율 명시).
-    order는 load 시 등장 순서(enumerate) — PriceSymbol/저장 dict에 실어 web이 순서 복원.
+    group은 yaml에서 읽되 ALLOWED_GROUPS 안이어야 한다(VIX=변동성·달러지수=환율 명시).
+    order는 load 시 등장 순서(enumerate) — PriceSymbol/저장 dict에 실어 다운스트림이 표시 순서를 복원.
     source는 반드시 명시하고 ALLOWED_SOURCES 안이어야 한다. source=fmp_treasury는 treasury_key 필수."""
     with open(path, encoding="utf-8") as f:
         raw = yaml.safe_load(f) or {}
@@ -62,6 +66,9 @@ def load_price_symbols(path: str) -> list[PriceSymbol]:
         src = r.get("source")
         if src not in ALLOWED_SOURCES:
             raise ValueError(f"{path}: {key!r} source는 {sorted(ALLOWED_SOURCES)} 중 하나여야 한다 — {src!r}")
+        grp = r.get("group")
+        if grp not in ALLOWED_GROUPS:
+            raise ValueError(f"{path}: {key!r} group은 {sorted(ALLOWED_GROUPS)} 중 하나여야 한다 — {grp!r}")
         tkey = r.get("treasury_key")
         if src == "fmp_treasury" and not (isinstance(tkey, str) and tkey.strip()):
             raise ValueError(f"{path}: {key!r} source=fmp_treasury는 treasury_key 필수(year2/year10/year30)")
@@ -71,11 +78,12 @@ def load_price_symbols(path: str) -> list[PriceSymbol]:
     return out
 
 
-SNAPSHOT_MAX_POINTS = 60         # 스냅샷 차트에 실을 최근 봉 수(웹 확인용 — 5분봉 60개 ≈ 5시간)
+SNAPSHOT_MAX_POINTS = 60         # 스냅샷에 실을 최근 봉 수(5분봉 60개 ≈ 5시간)
 
 # 상식범위 가이드(market-data-integrity) — %등락이 넘으면 삭제하지 않고 비파괴 플래그만 단다.
-# 지수는 ±15%, 환율은 ±5%. 금리·원자재·변동성은 정상 스윙이 커 임계를 두지 않는다.
-RANGE_PCT_LIMIT = {"지수": 15.0, "환율": 5.0}
+# 지수와 섹터는 ±15%, 환율은 ±5%. 섹터는 SPDR 섹터 ETF라 주식형이고 변동 성격이 지수와 거의 같아
+# 같은 임계를 쓴다. 금리·원자재·변동성은 정상 스윙이 커 임계를 두지 않는다(누락이 아니라 결정이다).
+RANGE_PCT_LIMIT = {"지수": 15.0, "섹터": 15.0, "환율": 5.0}
 
 
 def _fnum(v):
@@ -186,7 +194,7 @@ def _range_flags(group, pct) -> list[str]:
 
 
 def _snapshot(bars: list[dict], s: PriceSymbol, *, fetched_at: str) -> dict:
-    """웹 확인용 최신 스냅샷 — 값·등락은 최근 봉에서 도출, series=최근 N봉(값+차트 겸용).
+    """최신 스냅샷 — 값·등락은 최근 봉에서 도출, series=최근 N봉(값+차트 겸용).
     bars는 시간순(오래된→최신)이라고 가정. 빈 리스트면 None."""
     recent = bars[-SNAPSHOT_MAX_POINTS:]
     close = recent[-1]["close"]
@@ -246,7 +254,7 @@ def run_price_pass(store, fetchers: dict, symbols: list[PriceSymbol],
         new_ids = set(store.filter_new_bar_ids([b["id"] for b in stream_bars]))
         saved = store.save_bars([b for b in stream_bars if b["id"] in new_ids])
         total_new += saved
-        # 웹 확인용 최신 스냅샷(값+최근 시계열) 갱신.
+        # 최신 스냅샷(값+최근 시계열) 갱신.
         store.save_price(s.key, _snapshot(bars, s, fetched_at=fetched_at))
         log.info("price %s: +%d new bar(s) (of %d fetched)", s.key, saved, len(bars))
     log.info("price pass: %d new bar(s) saved across %d symbols", total_new, len(symbols))

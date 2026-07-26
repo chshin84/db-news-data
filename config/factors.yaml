@@ -2,9 +2,20 @@
 #
 # 유니버스 소스는 둘 중 하나(universe):
 #   screener    : company-screener 시총 상위 N(screener_limit). 지수 밖 종목도 포함(더 넓다).
+#                 실제 스크린 조건(거래소·ETF/펀드 제외·거래중 종목만)은 run_factors.py의 fetch_screener가 SSOT다.
 #   constituent : indices(sp500·nasdaq·dowjones)의 현재 구성종목 합집합(~600).
-# 어느 쪽이든 그 시점 명단을 index_members에 스냅샷해 생존편향 PIT를 보존한다(collect/universe.py).
-# 계약(컬렉션·필드·TTL·주기)의 SSOT는 docs/firestore-contract.md.
+#
+# 명단 보존은 두 경로가 다르다(collect/universe.py).
+#   screener    : index_members/screener__{캡처일}에 그날 명단을 하루 1행씩 쌓는다. 시총 순위가 바뀌며
+#                 명단이 이동하므로(오늘의 상위 N ≠ 과거의 상위 N) 캡처일별 행이 있어야 과거 시점의
+#                 유니버스를 알 수 있다. FMP는 과거 스크린 결과를 돌려주지 않아 덮어쓰면 영구 소실이다.
+#   constituent : index_members/{지수}는 현재 명단만 덮어쓰되, index_changes의 편입·편출 로그로
+#                 과거 시점을 재구성한다.
+#
+# 한계(screener): 원천 쿼리가 isActivelyTrading=true라 상장폐지·거래정지 종목은 애초에 들어오지 않는다.
+# 상위 N 시총 종목에서 폐지로 소멸하는 일은 드물고 이탈은 대개 인수합병이거나 순위 하락이라, 별도의
+# delisted 수집은 붙이지 않았다(constituent 경로에는 있다). 폐지 종목까지 포함한 모집단이 필요해지면
+# 그때 배선한다.
 universe: screener
 screener_limit: 1000      # universe=screener일 때 시총 상위 N (일단 1000)
 indices:                  # universe=constituent일 때만 사용

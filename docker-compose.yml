@@ -40,7 +40,7 @@ services:
       - "${APPDATA}/gcloud:/root/.config/gcloud:ro"   # Windows ADC 경로(홈 PC)
     command: python -m dbnews.entrypoints.run_news_sync
 
-  # 1일 1회 전체(뉴스 pull + FMP factors + prices). 홈 PC 작업 스케줄러가 이걸 호출.
+  # 1일 1회 전체 수집(단계 구성은 entrypoints/run_daily.py의 steps가 SSOT). 홈 PC 작업 스케줄러가 이걸 호출.
   daily:
     build: { context: ., dockerfile: infra/Dockerfile }
     env_file: [.env]

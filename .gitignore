@@ -6,3 +6,5 @@ __pycache__/
 data/*.duckdb
 data/*.duckdb.wal
 data/*.duckdb.tmp/
+# 실행 로그(scripts/run_daily.ps1이 남기는 파생물 — 커밋 안 함)
+logs/

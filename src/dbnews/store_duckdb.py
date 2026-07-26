@@ -20,6 +20,11 @@ _ARROW_SCHEMA = pa.schema([("id", pa.string()), ("symbol", pa.string()), ("ts", 
                            ("fetched_at", pa.string()), ("data", pa.string())])
 
 
+def _str(v):
+    """VARCHAR 컬럼에 실을 값 — None은 NULL로 두고 나머지는 문자열로 강제(Arrow 타입 불일치 차단)."""
+    return v if v is None or isinstance(v, str) else str(v)
+
+
 def _ident(name: str) -> str:
     """테이블명 검증 — 컬렉션명은 코드 상수(SPECS 등)지만 방어적으로 화이트리스트(SQL 인젝션 차단)."""
     if not name or not name.replace("_", "").isalnum():
@@ -43,17 +48,28 @@ class DuckDBStore:
 
     @staticmethod
     def _row(d: dict) -> list:
+        # 앞 네 컬럼은 VARCHAR라 문자열로 강제한다. Arrow 벌크 경로는 타입이 안 맞으면 ArrowTypeError로
+        # **배치 전체**를 죽여서 같은 호출의 정상 문서까지 유실시킨다(news_sync는 클라우드 문서를 필드
+        # 검증 없이 넘기므로 이상 타입이 실제로 들어올 수 있다). 원본 값은 아래 data JSON에 그대로 남아
+        # 비파괴 보존이 깨지지 않는다.
         payload = {k: v for k, v in d.items() if k != "id"}
-        return [d["id"], d.get("symbol") or d.get("key"),
-                d.get("date") or d.get("datetime") or d.get("as_of"),
-                d.get("fetched_at"),
+        return [_str(d["id"]), _str(d.get("symbol") or d.get("key")),
+                _str(d.get("date") or d.get("datetime") or d.get("as_of")),
+                _str(d.get("fetched_at")),
                 json.dumps(payload, default=str, ensure_ascii=False)]
 
-    # ── write 계약(수집기가 호출) — INSERT OR REPLACE라 멱등(같은 id 덮어씀) ──
+    # ── write 계약(수집기가 호출) — INSERT OR REPLACE라 멱등(이미 있는 id는 덮어씀) ──
     def save_docs(self, collection: str, docs: list[dict]) -> int:
         # Arrow 벌크 경로 — 컬럼 배열을 등록해 INSERT OR REPLACE SELECT로 한 번에 쓴다. DuckDB의
         # executemany는 준비문을 행마다 실행해 대량(수십만~백만 행)에서 병적으로 느리다(실측 878행/s →
-        # 1.2M ~23분). Arrow 벡터화 INSERT는 1.2M을 ~2초에 쓴다. id PK 충돌은 REPLACE(멱등 유지).
+        # 1.2M ~23분). Arrow 벡터화 INSERT는 단일 대량 삽입 기준 1.2M을 ~2초에 쓴다(심볼별로 나눠 부르면
+        # 그보다 느리다). id PK 충돌은 REPLACE(멱등 유지).
+        #
+        # 두 가지는 호출자가 알아야 한다(실측 확인).
+        #   - **배치 안 중복은 먼저 온 행이 이긴다.** 기존 행과의 충돌은 나중 값으로 덮어쓰지만, 한 번의
+        #     호출 안에 같은 id가 두 번 들어오면 남는 것은 먼저 온 행이다. 나중 값이 이겨야 하면 호출자가
+        #     미리 접어서 넘겨라.
+        #   - **반환값은 입력 문서 수다.** 실제 적재된 행수가 아니다(위 중복 때문에 더 적을 수 있다).
         if not docs:
             return 0
         t = self._ensure(collection)

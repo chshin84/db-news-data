@@ -21,11 +21,22 @@ log = logging.getLogger("dbnews.run_factors")
 BASE_FMP = "https://financialmodelingprep.com/stable/"
 
 
+def _require(raw: dict, path: str, key: str):
+    """필수 키를 꺼낸다 — 없으면 어떤 키가 빠졌는지 알려주고 중단한다.
+
+    코드 쪽 기본값을 두지 않는 이유는 값의 집을 config 한 곳으로 모으기 위해서다(SSOT). 특히
+    universe에 기본값이 있으면 키 누락이나 오타가 조용히 다른 유니버스로 넘어가 수집 대상 자체가
+    바뀐다(screener 1,000종목 ↔ constituent ~600종목)."""
+    if key not in raw:
+        raise ValueError(f"{path}: '{key}' 키가 필요하다 — config에 명시하라(코드 기본값 없음)")
+    return raw[key]
+
+
 def load_factors_config(path: str) -> dict:
     """config/factors.yaml → {universe, indices, screener_limit, max_symbols}. fail-loud."""
     with open(path, encoding="utf-8") as f:
         raw = yaml.safe_load(f) or {}
-    universe = raw.get("universe", "constituent")
+    universe = _require(raw, path, "universe")
     if universe not in ("screener", "constituent"):
         raise ValueError(f"{path}: universe는 screener|constituent — {universe!r}")
     indices = raw.get("indices") or []
@@ -35,10 +46,10 @@ def load_factors_config(path: str) -> dict:
         for idx in indices:
             if idx not in INDEX_ENDPOINTS:
                 raise ValueError(f"{path}: 모르는 인덱스 {idx!r} — {sorted(INDEX_ENDPOINTS)} 중 하나")
-    screener_limit = raw.get("screener_limit", 1000)
+    screener_limit = _require(raw, path, "screener_limit")
     if not isinstance(screener_limit, int) or screener_limit <= 0:
         raise ValueError(f"{path}: screener_limit는 양의 정수여야 한다 — {screener_limit!r}")
-    max_symbols = raw.get("max_symbols", 0)
+    max_symbols = _require(raw, path, "max_symbols")
     if not isinstance(max_symbols, int) or max_symbols < 0:
         raise ValueError(f"{path}: max_symbols는 0 이상 정수여야 한다 — {max_symbols!r}")
     return {"universe": universe, "indices": indices,
@@ -84,7 +95,8 @@ def main(argv=None) -> int:
         with make_store() as store:
             if cfg["universe"] == "screener":
                 universe = collect_universe_screener(store, fetch_screener,
-                                                     limit=cfg["screener_limit"], fetched_at=fetched_at)
+                                                     limit=cfg["screener_limit"],
+                                                     capture_date=capture_date, fetched_at=fetched_at)
             else:
                 universe = collect_universe(store, fetch_current, fetch_changes, fetch_delisted,
                                             cfg["indices"], fetched_at=fetched_at)

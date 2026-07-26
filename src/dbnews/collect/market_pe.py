@@ -1,4 +1,5 @@
-"""섹터·산업 P/E 수집 — FMP historical-sector-pe / historical-industry-pe → DuckDB.
+"""섹터·산업 P/E 수집 — 엔트리포인트가 주입한 fetch로 받은 P/E를 문서로 옮겨 DuckDB에 적재한다.
+(어느 FMP 엔드포인트를 쓰는지의 SSOT는 entrypoints/run_market_pe.py다.)
 
 종목별이 아니라 시장 전체다 — 그 날짜·거래소의 섹터/산업 "묶음 P/E"(그 분류 전체의 집계 P/E)를 준다.
 개별 종목 P/E(estimates·순이익에서 도출)와 별개로, FMP가 섹터·산업 레벨 P/E를 이미 계산해 시계열로 준다.

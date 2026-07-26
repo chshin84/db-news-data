@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from dbnews.collect.prices import (load_price_symbols, PriceSymbol,
+from dbnews.collect.prices import (load_price_symbols, PriceSymbol, ALLOWED_GROUPS,
+                                      RANGE_PCT_LIMIT,
                                       bars_from_fmp_intraday, bars_from_yahoo_intraday,
                                       bars_from_treasury, run_price_pass, _bar_id)
 
@@ -29,12 +30,23 @@ def test_load_real_prices_yaml():
     assert all(isinstance(s, PriceSymbol) and s.symbol for s in syms)
 
 
-ALLOWED_GROUPS = {"지수", "섹터", "금리", "환율", "원자재", "변동성"}
-
-
 def test_real_prices_yaml_every_symbol_has_valid_group():
+    # 어휘의 집은 프로덕션 상수 하나다 — 사본을 두면 둘이 어긋난다(SSOT).
     for s in load_price_symbols(str(REPO / "config" / "prices.yaml")):
         assert s.group in ALLOWED_GROUPS, f"{s.key} group={s.group!r} 미허용"
+
+
+def test_load_price_symbols_fails_loud_on_unknown_group(tmp_path):
+    bad = tmp_path / "p.yaml"
+    bad.write_text("symbols:\n  - {key: x, symbol: X, label: X, group: 지쑤, source: fmp}\n",
+                   encoding="utf-8")
+    with pytest.raises(ValueError, match="group"):
+        load_price_symbols(str(bad))
+
+
+def test_every_equity_group_has_a_range_limit():
+    """주식형 분류(지수·섹터)에는 상식범위 임계가 있어야 한다 — 없으면 그 그룹만 검문이 꺼진다."""
+    assert {"지수", "섹터"} <= set(RANGE_PCT_LIMIT)
 
 
 def test_real_prices_yaml_order_is_yaml_sequence():
@@ -102,8 +114,8 @@ def test_load_fails_loud_on_treasury_without_key(tmp_path):
 
 def test_load_fails_loud_on_dup_key(tmp_path):
     p = tmp_path / "d.yaml"
-    p.write_text("symbols:\n  - {key: a, symbol: X, label: A, source: fmp}\n"
-                 "  - {key: a, symbol: Y, label: B, source: fmp}\n", encoding="utf-8")
+    p.write_text("symbols:\n  - {key: a, symbol: X, label: A, group: 지수, source: fmp}\n"
+                 "  - {key: a, symbol: Y, label: B, group: 지수, source: fmp}\n", encoding="utf-8")
     with pytest.raises(ValueError, match="중복"):
         load_price_symbols(str(p))
 

@@ -20,30 +20,35 @@ DB-news-data (홈 PC, 1일 1회)
    ① news_sync   : 클라우드 Firestore 뉴스·벡터 → DuckDB
    ② fmp_factors : FMP 펀더멘털·컨센서스·EOD·유니버스 → DuckDB
    ③ fmp_prices  : FMP 가격 바 → DuckDB
+   ④ market_pe   : FMP 섹터·산업 P/E 스냅샷 → DuckDB
         ▼
    다운스트림 분석 (이 레포 밖 — DuckDB를 읽어 뉴스맵·팩터·백테스트)
 ```
 
 **경계**: 이 레포는 **수집·적재까지**다. 분석·전략·백테스트는 이 DuckDB를 읽는 별도 코드가 한다.
 
+**수집 범위**: 팩터·유니버스는 `config/factors.yaml`, 가격 심볼은 `config/prices.yaml`이 SSOT다(구체적
+값은 그 파일을 본다). 단계 구성은 `entrypoints/run_daily.py`의 `steps`가 SSOT다.
+
 ## 저장소 — DuckDB
 
 파일 하나(`data/store.duckdb`), 무설치, 단일 writer. 컬럼너·OLAP라 팩터 시계열·백테스트 집계에 최적이고
-뉴스 텍스트·임베딩(`FLOAT[768]`)도 품는다. 컬렉션=테이블, 문서=행. FMP/뉴스 스키마를 JSON으로 그대로
+뉴스 텍스트·임베딩(768차원 벡터)도 품는다. 컬렉션=테이블, 문서=행. FMP/뉴스 스키마를 JSON으로 그대로
 보존한다(비파괴 — 다운스트림이 `json_extract`로 뽑는다). **TTL 없음 — 집 DB는 영구 보관**(클라우드 버퍼와 다름).
 
-## 실행 (계획)
+## 실행
+
+Docker로 돈다(로컬 python 설치 불요 — 의존성은 이미지 안에 있다).
 
 ```bash
-cp .env.example .env      # FMP_API_KEY + 클라우드 Firestore 접근(ADC: gcloud auth application-default login, 또는 FIRESTORE_ACCESS_TOKEN)
-python -m dbnews.entrypoints.run_daily     # 뉴스 pull + FMP 수집 1회 (홈 PC 스케줄러가 1일 1회 호출)
+cp .env.example .env                     # FMP_API_KEY 등을 채운다
+gcloud auth application-default login    # news_sync용 ADC. 한 번만 하면 된다
+docker compose run --rm daily            # 수동 1회 수집(뉴스 pull + FMP 전 단계)
+docker compose run --rm peek             # 적재 현황 확인(테이블별 행 수)
 ```
 
-## 상태
+상시 운영은 Windows 작업 스케줄러가 `scripts/run_daily.ps1`을 1일 1회 호출하는 구조다. 그 래퍼가
+`docker compose run --rm daily`를 돌리고 로그를 `logs/daily-YYYYMMDD.log`에 남기며, 한 단계라도
+실패하면 종료 코드로 알린다(스케줄러의 '마지막 실행 결과'로 드러난다).
 
-- [x] 레포 스캐폴딩 + DuckDB 스토어 + 아키텍처 문서
-- [x] news_sync (클라우드 Firestore → DuckDB, 증분 워터마크) — 스모크 검증
-- [x] FMP factors·prices 수집기 이식(스토어만 DuckDB로) — 스모크 검증(13,634행/10종목)
-- [x] run_daily 오케스트레이션 (뉴스 pull + factors + prices, 단계 격리)
-- [ ] 홈 PC 작업 스케줄러 등록(1일 1회) — 사용자 몫
-- [~] newsstore(클라우드)에서 factors·prices 제거(뉴스 전용화) — 진행 중
+그 밖의 부분 실행(단계별 수집·테스트)은 `docker-compose.yml`의 서비스 목록을 보라.

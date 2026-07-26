@@ -5,6 +5,7 @@ from dbnews.collect.universe import (
     collect_universe, collect_universe_screener, INDEX_ENDPOINTS)
 
 FA = "2026-07-13T00:00:00+00:00"
+CD = "20260713"          # 캡처일(YYYYMMDD) — 엔트리포인트가 부여하는 문서 id 조각
 
 
 class _Store:
@@ -80,17 +81,32 @@ def test_collect_universe_screener_sorts_by_mcap_and_caps():
         {"symbol": "BIG", "companyName": "Big", "marketCap": 9_000, "sector": "T"},
         {"symbol": "MID", "companyName": "Mid", "marketCap": 5_000, "sector": "T"},
     ]
-    uni = collect_universe_screener(store, lambda: rows, limit=2, fetched_at=FA)
+    uni = collect_universe_screener(store, lambda: rows, limit=2,
+                                    capture_date=CD, fetched_at=FA)
     assert uni == ["BIG", "MID"]                              # 시총 상위 2, 티커 정렬 반환
-    members = store.snaps["index_members"]["screener"]["members"]
+    members = store.snaps["index_members"][f"screener__{CD}"]["members"]
     assert [m["symbol"] for m in members] == ["BIG", "MID"]   # 스냅샷=시총 내림차순 상위 N
-    assert store.snaps["index_members"]["screener"]["limit"] == 2
+    assert store.snaps["index_members"][f"screener__{CD}"]["limit"] == 2
 
 
-def test_collect_universe_screener_snapshots_membership_for_pit():
+def test_collect_universe_screener_keeps_every_capture_date():
+    """캡처일마다 그날 명단이 남아야 한다 — 덮어쓰면 과거 명단은 FMP에서 되받을 수 없다."""
     store = _Store()
-    collect_universe_screener(
-        store, lambda: [{"symbol": "AAPL", "companyName": "Apple", "marketCap": 1}],
-        limit=1000, fetched_at=FA)
-    snap = store.snaps["index_members"]["screener"]
-    assert snap["index"] == "screener" and snap["fetched_at"] == FA   # 생존편향 PIT 스냅샷
+    collect_universe_screener(store, lambda: [{"symbol": "OLD", "marketCap": 9}],
+                              limit=1000, capture_date="20260713", fetched_at=FA)
+    collect_universe_screener(store, lambda: [{"symbol": "NEW", "marketCap": 9}],
+                              limit=1000, capture_date="20260714", fetched_at=FA)
+    snaps = store.snaps["index_members"]
+    assert [m["symbol"] for m in snaps["screener__20260713"]["members"]] == ["OLD"]
+    assert [m["symbol"] for m in snaps["screener__20260714"]["members"]] == ["NEW"]
+
+
+def test_collect_universe_screener_same_capture_date_is_idempotent():
+    """같은 날 재실행은 같은 id로 덮어써 행이 늘지 않는다."""
+    store = _Store()
+    for _ in range(2):
+        collect_universe_screener(store, lambda: [{"symbol": "AAPL", "marketCap": 1}],
+                                  limit=1000, capture_date=CD, fetched_at=FA)
+    assert list(store.snaps["index_members"]) == [f"screener__{CD}"]
+    snap = store.snaps["index_members"][f"screener__{CD}"]
+    assert snap["index"] == "screener" and snap["capture_date"] == CD

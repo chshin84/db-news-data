@@ -28,6 +28,8 @@ class FactorSpec:
     shape: str                      # "history" | "asof" | "snapshot"
     cadence: str                    # "daily" | "weekly" — 엔트리포인트가 선택
     params: dict = field(default_factory=dict)   # 심볼 외 고정 파라미터(period=annual 등)
+    lookback_days: int = 0          # >0이면 엔트리포인트가 from/to를 계산해 붙인다. 조회 창을 날짜로
+                                    # 지정해야 하는 엔드포인트용 — limit으로는 안 늘어나는 것들이 있다.
     date_field: str = "date"        # history에서 행의 날짜 필드
     refresh: bool = False           # history 전량 덮어쓰기(dedup 안 함). 과거 값이 재계산되는 시계열용
                                     # — 배당조정 가격은 분할·신규배당 때 과거 전체가 재조정되므로 새 날짜만
@@ -36,29 +38,82 @@ class FactorSpec:
 
 # 수집 대상 SSOT — 이 리스트가 팩터 컬렉션(DuckDB 테이블)을 정한다.
 #
-# cadence는 "얼마나 자주 값이 바뀌나"로 스펙을 분류한다(로컬 DuckDB라 dedup-read는 무료 — 남는 비용은 FMP 콜뿐):
-#   - daily : 매일 값이 바뀌는 것 — 컨센 추정치(as-of)·목표가·EOD 가격·시총.
-#   - weekly: 실적 발표 때만 바뀌는 것 — 재무제표·등급 이력·프로필.
-# **운영 정책은 매일 전량 수집이다** — run_daily가 run_factors를 인자 없이 부르고 그 기본값이 cadence=all이라
-# 분류와 무관하게 전 스펙을 매일 받는다. cadence는 스펙의 성격을 적어두는 분류로만 남아 있고 운영 경로에서
-# 선택되지 않는다(specs_for는 --cadence를 준 수동 실행에서만 갈라진다).
+# cadence는 **"나중에 받아도 되는가"**로 가른다. "얼마나 자주 바뀌나"가 아니다 — 자주 바뀌어도 과거를
+# 통째로 돌려주는 엔드포인트는 걸러 불러도 손실이 없기 때문이다. 로컬 DuckDB라 dedup-read는 무료이고
+# 남는 비용은 FMP 콜뿐인데, 종목별 1콜 구조라(벌크 엔드포인트는 이 구독에서 402) 스펙 하나가 곧 1,000콜이다.
+#   - daily : 오늘 안 받으면 잃거나, 오늘 값이 곧 쓸모인 것.
+#             · estimates·price_targets — as-of 스냅샷이라 **백필 불가**. FMP는 과거 컨센을 안 준다
+#               (실측: 캡처일 사이에 유니버스의 13~29%가 갱신되고 주말은 0이다).
+#             · profiles — 섹터·산업 분류의 as-of라 마찬가지로 백필 불가.
+#             · prices_eod — 백필은 되지만 "오늘 살 만한가"를 보려면 당일 종가가 필요하다.
+#   - weekly: 부르면 과거 시계열이 통째로 오므로 걸러 불러도 잃지 않는 것 — 재무제표·등급 이력·시총.
+# run_daily가 평일에는 cadence=daily로, 토요일에는 all로 부른다(entrypoints/run_daily.py가 그 배선의 SSOT).
+#
+# HISTORY_LIMIT — FMP 재무 엔드포인트는 limit을 안 주면 **5행만** 준다(실측 2026-07-26). 티어 상한이
+# 아니라 API 기본값이라, 명시하지 않으면 심볼당 5개 회계연도로 조용히 잘린다. 그러면 월별로 랭크를 다시
+# 매겨도 팩터 값은 1년에 한 번만 바뀌어 백테스트의 독립 관측이 다섯 개에 그친다(다운스트림 실측: 자유도 4).
+# 20이면 분기는 5년, 연간은 20년이라 필요한 3년 창에 여유가 충분하다. 콜 수는 늘지 않고 행 수만 늘며,
+# 언제든 다시 받을 수 있는 값이라(백필 가능) 부족하면 키우면 된다.
+HISTORY_LIMIT = 20
+
+# limit을 안 주면 5행으로 잘리는 엔드포인트(실측 2026-07-26). 다른 history 엔드포인트는 기본으로도
+# 전체 이력을 준다 — 세그먼트는 인자 없이 2010년까지 왔다. 그래서 "전부 limit을 달아라"가 아니라
+# 잘리는 것만 명시하고, 그 목록을 테스트가 강제한다.
+TRUNCATING_ENDPOINTS = {"ratios", "income-statement", "balance-sheet-statement", "cash-flow-statement"}
+
+# 시총은 limit이 안 먹고 날짜 범위로만 창이 열린다(실측: 인자 없거나 limit만 주면 62행 3개월,
+# from/to를 주면 768행 3년). 팩터 창을 3년으로 잡아 그만큼 받는다.
+MARKET_CAP_LOOKBACK_DAYS = 365 * 3
+
 SPECS: list[FactorSpec] = [
-    # ── daily: 매일 갱신 ──
-    # asof(캡처일 스냅샷) — backfill 불가라 매일 캡처해 시계열(리비전) 축적.
+    # ── daily: 백필 불가이거나 당일 값이 곧 쓸모인 것 ──
+    # asof(캡처일 스냅샷) — 백필 불가라 매일 캡처해야 리비전 시계열이 남는다.
+    # 컨센서스는 EPS 한 줄이 아니라 매출·EBITDA·EBIT·순이익·판관비를 각각 Low/Avg/High와 애널리스트 수까지
+    # 담는다. 연간과 분기를 둘 다 받는 이유는 분기 실적발표와 맞물려야 "발표 대 컨센" 비교가 되기 때문이다
+    # (연간 컨센을 분기 실적에 대면 기간이 어긋난다).
+    # limit은 일부러 안 준다 — 기본값으로도 전망 구간이 온전히 오고(연간 2030년·분기 2028년까지),
+    # 늘어나는 것은 변하지 않는 과거뿐이라 캡처일마다 그것을 복사하게 된다.
     FactorSpec("estimates", "analyst-estimates", "asof", "daily", {"period": "annual"}),
+    FactorSpec("estimates_q", "analyst-estimates", "asof", "daily", {"period": "quarter"}),
     FactorSpec("price_targets", "price-target-consensus", "asof", "daily"),
-    # history지만 매일 새 값 — EOD 가격·시총.
     # prices_eod는 refresh=전량 덮어쓰기(분할·배당 재조정 반영). 쓰기가 Arrow 벌크라 매일 전량도 감당된다
     # (다만 이 경로는 심볼별로 나눠 쓰므로 단일 대량 삽입보다는 느리다 — 정밀 수치는 여기 박지 않는다).
     FactorSpec("prices_eod", "historical-price-eod/dividend-adjusted", "history", "daily", refresh=True),
-    FactorSpec("market_cap", "historical-market-capitalization", "history", "daily"),
-    # ── weekly: 실적 때만 바뀜(매일 콜은 낭비) ──
-    FactorSpec("ratios", "ratios", "history", "weekly", {"period": "annual"}),
-    FactorSpec("income", "income-statement", "history", "weekly", {"period": "annual"}),
-    FactorSpec("balance", "balance-sheet-statement", "history", "weekly", {"period": "annual"}),
-    FactorSpec("cashflow", "cash-flow-statement", "history", "weekly", {"period": "annual"}),
+    # ── weekly: 부르면 과거가 통째로 오므로 걸러 불러도 잃지 않는 것 ──
+    FactorSpec("market_cap", "historical-market-capitalization", "history", "weekly",
+               lookback_days=MARKET_CAP_LOOKBACK_DAYS),
+    # 재무 4종은 연간과 분기를 **둘 다** 받는다. 분기는 별도 테이블(_q)로 나눈다 — 대부분의 기업에서
+    # 4분기 기말과 회계연도 기말이 같은 날짜라, 한 테이블에 담으면 id({심볼}__{기말})가 충돌해 한쪽이
+    # 조용히 사라진다(실측: AAPL 2025-09-27, MSFT 2025-06-30). payload의 period 필드로도 구분되지만
+    # 그건 충돌한 뒤의 이야기라 애초에 부딪히지 않게 나눈다.
+    FactorSpec("ratios", "ratios", "history", "weekly", {"period": "annual", "limit": HISTORY_LIMIT}),
+    FactorSpec("income", "income-statement", "history", "weekly",
+               {"period": "annual", "limit": HISTORY_LIMIT}),
+    FactorSpec("balance", "balance-sheet-statement", "history", "weekly",
+               {"period": "annual", "limit": HISTORY_LIMIT}),
+    FactorSpec("cashflow", "cash-flow-statement", "history", "weekly",
+               {"period": "annual", "limit": HISTORY_LIMIT}),
+    FactorSpec("ratios_q", "ratios", "history", "weekly",
+               {"period": "quarter", "limit": HISTORY_LIMIT}),
+    FactorSpec("income_q", "income-statement", "history", "weekly",
+               {"period": "quarter", "limit": HISTORY_LIMIT}),
+    FactorSpec("balance_q", "balance-sheet-statement", "history", "weekly",
+               {"period": "quarter", "limit": HISTORY_LIMIT}),
+    FactorSpec("cashflow_q", "cash-flow-statement", "history", "weekly",
+               {"period": "quarter", "limit": HISTORY_LIMIT}),
+    # 세그먼트 매출 — "그 종목에서 무엇이 중요한가"가 종목마다·시기마다 다른 문제를 여기서 다룬다.
+    # 손익계산서 한 줄로는 안 보이는 것들이다(AAPL의 iPhone·Service·중화권, NVDA의 데이터센터 등).
+    # payload의 data가 분류명→금액 dict라 분류 집합 자체가 종목마다 다르고 시간이 지나며 바뀐다.
+    # 그대로 JSON에 보존하고 무엇을 볼지는 다운스트림이 고른다. 인자 없이 2010년까지 온다.
+    FactorSpec("segment_product", "revenue-product-segmentation", "history", "weekly",
+               {"period": "quarter"}),
+    FactorSpec("segment_geo", "revenue-geographic-segmentation", "history", "weekly",
+               {"period": "quarter"}),
     FactorSpec("grades_history", "grades-historical", "history", "weekly"),   # 월별 등급수 PIT 시계열
-    FactorSpec("profiles", "profile", "snapshot", "weekly"),
+    # profiles는 asof(캡처일별 누적) — 섹터·산업 분류가 여기 들어 있고, 덮어쓰면 과거 횡단면에 오늘의
+    # 분류를 주입하게 된다(섹터 재분류·사업 전환 종목에서 미래 정보다). 소급 복구가 안 되므로 daily이며,
+    # 하루씩 굳기 전에 쌓는다. 비용은 하루 1,019행이다.
+    FactorSpec("profiles", "profile", "asof", "daily"),
     # grades_consensus(grades-consensus, daily 스냅샷)는 제거 — grades_history(월별 PIT)가 커버한다.
 ]
 

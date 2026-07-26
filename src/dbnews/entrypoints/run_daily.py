@@ -6,14 +6,36 @@
 from __future__ import annotations
 import logging
 import os
+from datetime import date
 
 from . import run_news_sync, run_factors, run_prices, run_market_pe
 
 log = logging.getLogger("dbnews.run_daily")
 
+# 무거운 주간 패스를 도는 요일(월=0 … 토=5). 토요일에 두는 이유는 금요일 종가까지 반영된 상태이고
+# 평일 아침 실행과 겹치지 않기 때문이다. 이날 하루만 전 스펙(약 14,000콜, 20분대)을 받는다.
+WEEKLY_PASS_WEEKDAY = 5
+
+
+def cadence_for(day: date) -> str:
+    """그날 팩터 수집을 어느 cadence로 돌릴지 — 주간 패스 요일이면 전량, 아니면 daily만.
+
+    daily에는 백필 불가(estimates·price_targets·profiles)와 당일 값이 필요한 것(prices_eod)만 있어
+    평일은 4,000콜 안쪽으로 끝난다. 나머지는 부르면 과거가 통째로 오므로 주 1회로 잃는 것이 없다.
+    주간 패스가 실패하면 그 주치를 놓치는데, 단계 실패는 종료 코드로 드러나므로 다시 돌리면 된다."""
+    return "all" if day.weekday() == WEEKLY_PASS_WEEKDAY else "daily"
+
+
+def _factors(argv):
+    """팩터 단계 — 요일에 따라 cadence를 골라 run_factors에 넘긴다."""
+    cadence = cadence_for(date.today())
+    log.info("factors cadence=%s (주간 패스 요일=%d)", cadence, WEEKLY_PASS_WEEKDAY)
+    return run_factors.main(["--cadence", cadence])
+
+
 # 단계 목록 SSOT — 순서대로 실행한다. 다른 문서에 이 목록을 복제하지 말고 여기를 가리켜라.
 STEPS = [("news_sync", run_news_sync.main),
-         ("factors", run_factors.main),
+         ("factors", _factors),
          ("prices", run_prices.main),
          ("market_pe", run_market_pe.main)]
 

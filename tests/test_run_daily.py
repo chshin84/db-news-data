@@ -3,6 +3,8 @@
 단계 격리는 "뉴스 pull이 죽어도 FMP는 받는다"는 안전장치라 이 레포의 목적과 직결된다. 실제 수집은
 부르지 않고 STEPS를 대체해 오케스트레이션 로직만 본다(네트워크·DB 불요).
 """
+from datetime import date
+
 from dbnews.entrypoints import run_daily
 
 
@@ -54,3 +56,25 @@ def test_last_step_failure_still_fails_loud(monkeypatch):
     """마지막 단계가 실패해도 rc가 0으로 덮이지 않는다."""
     rc, _ = _run_with(monkeypatch, {"a": 0, "b": 0, "c": RuntimeError("late")})
     assert rc != 0
+
+
+# ── 요일별 cadence 배선 ──
+# 평일에 전량을 돌면 하루 14,000콜(20분대)이 되고, 주간 패스를 아예 안 돌면 재무가 영영 안 들어온다.
+# 둘 다 조용히 일어나므로 배선을 테스트로 고정한다.
+
+def test_weekly_pass_day_runs_everything():
+    saturday = date(2026, 7, 25)
+    assert saturday.weekday() == run_daily.WEEKLY_PASS_WEEKDAY
+    assert run_daily.cadence_for(saturday) == "all"
+
+
+def test_other_days_run_only_daily_specs():
+    for day in (date(2026, 7, 20), date(2026, 7, 21), date(2026, 7, 22),
+                date(2026, 7, 23), date(2026, 7, 24), date(2026, 7, 26)):
+        assert run_daily.cadence_for(day) == "daily", day
+
+
+def test_every_weekday_is_covered_by_exactly_one_full_pass():
+    """한 주에 전량 패스가 정확히 한 번 있어야 한다 — 0번이면 재무가 안 들어오고 2번이면 낭비다."""
+    week = [date(2026, 7, 20) + (date(2026, 7, 21) - date(2026, 7, 20)) * i for i in range(7)]
+    assert sum(1 for d in week if run_daily.cadence_for(d) == "all") == 1

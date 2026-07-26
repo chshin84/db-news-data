@@ -28,7 +28,10 @@ DB-news-data (홈 PC, 1일 1회)
 **경계**: 이 레포는 **수집·적재까지**다. 분석·전략·백테스트는 이 DuckDB를 읽는 별도 코드가 한다.
 
 **수집 범위**: 팩터·유니버스는 `config/factors.yaml`, 가격 심볼은 `config/prices.yaml`이 SSOT다(구체적
-값은 그 파일을 본다). 단계 구성은 `entrypoints/run_daily.py`의 `steps`가 SSOT다.
+값은 그 파일을 본다). 단계 구성은 `entrypoints/run_daily.py`의 `STEPS`가 SSOT다.
+
+**소비자에게**: 수집 대상·테이블·문서 id 규약이 바뀐 이력은 [`docs/collection-changelog.md`](docs/collection-changelog.md)에
+남긴다. 신호 변화가 세상의 변화인지 수집 구성의 변화인지 가르려면 그 파일을 먼저 보라.
 
 ## 저장소 — DuckDB
 

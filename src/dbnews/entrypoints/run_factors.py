@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import yaml
@@ -89,7 +89,11 @@ def main(argv=None) -> int:
                     "isFund": "false", "isActivelyTrading": "true", "limit": cfg["screener_limit"]})
 
     def fetch_spec(spec, symbol):
-        return _get(spec.endpoint, {"symbol": symbol, **spec.params})
+        params = {"symbol": symbol, **spec.params}
+        if spec.lookback_days:          # limit이 안 먹고 날짜 범위로만 창이 열리는 엔드포인트
+            params["from"] = (now - timedelta(days=spec.lookback_days)).date().isoformat()
+            params["to"] = now.date().isoformat()
+        return _get(spec.endpoint, params)
 
     try:
         with make_store() as store:

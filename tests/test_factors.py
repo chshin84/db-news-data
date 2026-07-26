@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from dbnews.collect.factors import (FactorSpec, SPECS, specs_for, build_docs,
-                                       run_factor_pass)
+from dbnews.collect.factors import (FactorSpec, SPECS, TRUNCATING_ENDPOINTS,
+                                       specs_for, build_docs, run_factor_pass)
 
 REPO = Path(__file__).resolve().parents[1]
 FIX = REPO / "tests" / "fixtures"
@@ -23,20 +23,90 @@ def test_specs_cover_contract_collections():
     # 수집 대상 컬렉션이 전부 스펙에 있다 — 이름이 조용히 빠지면 안 된다.
     # grades_consensus는 제거됨(grades_history 월별 PIT가 커버).
     keys = {s.key for s in SPECS}
-    assert {"ratios", "income", "balance", "cashflow", "prices_eod", "market_cap",
-            "grades_history", "profiles", "estimates", "price_targets"} == keys
+    assert {"ratios", "income", "balance", "cashflow",
+            "ratios_q", "income_q", "balance_q", "cashflow_q",
+            "segment_product", "segment_geo",
+            "prices_eod", "market_cap",
+            "grades_history", "profiles", "estimates", "estimates_q", "price_targets"} == keys
     assert "grades_consensus" not in keys
+
+
+def test_spec_keys_are_unique():
+    """key는 곧 테이블명이라 겹치면 서로 덮어쓴다 — 같은 엔드포인트를 period만 바꿔 여러 번 쓰므로 특히."""
+    keys = [s.key for s in SPECS]
+    assert len(keys) == len(set(keys))
+
+
+def test_quarterly_financials_live_in_separate_tables():
+    """분기는 연간과 다른 테이블에 담는다 — 같은 테이블이면 4분기 기말과 회계연도 기말이 같은 날짜라
+    id({심볼}__{기말})가 충돌해 한쪽이 조용히 사라진다."""
+    by_key = {s.key: s for s in SPECS}
+    for annual in ("ratios", "income", "balance", "cashflow"):
+        q = by_key[f"{annual}_q"]
+        assert by_key[annual].endpoint == q.endpoint            # 같은 엔드포인트
+        assert by_key[annual].params["period"] == "annual"
+        assert q.params["period"] == "quarter"
+        assert by_key[annual].key != q.key                      # 다른 테이블
+
+
+def test_truncating_endpoints_request_explicit_limit():
+    """5행으로 잘리는 엔드포인트는 limit을 명시해야 한다.
+
+    asof 스펙은 제외한다. 기본값으로도 전망 구간이 온전히 오고, 캡처일마다 응답 전체를 한 문서로 담는
+    구조라 limit을 키우면 변하지 않는 과거를 매일 복사하게 된다."""
+    for s in SPECS:
+        if s.shape == "history" and s.endpoint in TRUNCATING_ENDPOINTS:
+            assert s.params.get("limit"), f"{s.key}에 limit이 없다 — 기본 5행으로 잘린다"
+
+
+def test_consensus_is_captured_for_both_periods():
+    """컨센서스는 연간과 분기를 둘 다 받아야 한다 — 분기 실적발표와 기간이 맞아야 비교가 된다."""
+    periods = {s.params.get("period") for s in SPECS if s.endpoint == "analyst-estimates"}
+    assert periods == {"annual", "quarter"}
+    for s in SPECS:
+        if s.endpoint == "analyst-estimates":
+            assert s.shape == "asof" and s.cadence == "daily"   # 백필 불가
+
+
+def test_segment_revenue_is_collected():
+    """세그먼트 매출은 종목마다 다른 '중요한 항목'을 담는 유일한 소스다."""
+    by_ep = {s.endpoint: s for s in SPECS}
+    for ep in ("revenue-product-segmentation", "revenue-geographic-segmentation"):
+        assert ep in by_ep, f"{ep} 스펙이 없다"
+        assert by_ep[ep].params.get("period") == "quarter"      # 분기 실적과 맞물려야 한다
+
+
+def test_profiles_accumulates_by_capture_date():
+    """profiles는 덮어쓰기가 아니라 캡처일별 누적이어야 한다 — 섹터 분류를 과거에 소급 주입하지 않는다."""
+    profiles = next(s for s in SPECS if s.key == "profiles")
+    assert profiles.shape == "asof"
 
 
 def test_specs_shapes_and_cadences_are_valid():
     for s in SPECS:
         assert s.shape in {"history", "asof", "snapshot"}
         assert s.cadence in {"daily", "weekly"}
-    # cadence는 "얼마나 자주 바뀌나"의 판단이라 shape와 기계적으로 묶이지 않는다(prices_eod·market_cap은
-    # history지만 매일 바뀌어 daily). 대신 매일 값이 바뀌는 것들이 daily에 있는지 확인한다.
+
+
+def test_non_backfillable_specs_are_daily():
+    """as-of 스냅샷은 전부 daily여야 한다 — 오늘 안 받으면 그날 값이 영영 없다(FMP가 과거를 안 준다)."""
+    for s in SPECS:
+        if s.shape == "asof":
+            assert s.cadence == "daily", f"{s.key}는 백필 불가인데 daily가 아니다"
+
+
+def test_backfillable_history_is_weekly_except_prices():
+    """부르면 과거가 통째로 오는 것은 weekly로 둔다 — 걸러 불러도 잃지 않기 때문이다.
+    prices_eod만 예외인데, 백필은 되지만 당일 종가가 매매 판단에 쓰이기 때문이다."""
     daily = {s.key for s in SPECS if s.cadence == "daily"}
-    assert {"estimates", "prices_eod", "market_cap"} <= daily     # 매일 갱신 대상
-    assert {"income", "balance", "cashflow", "ratios"} & daily == set()   # 재무제표는 daily 아님
+    assert {"income", "balance", "cashflow", "ratios", "market_cap"} & daily == set()
+    assert "prices_eod" in daily
+
+
+def test_market_cap_uses_date_window_not_limit():
+    """시총은 limit이 안 먹고 날짜 범위로만 창이 열린다(실측: limit만 주면 3개월, from/to면 3년)."""
+    mc = next(s for s in SPECS if s.key == "market_cap")
+    assert mc.lookback_days > 0 and "limit" not in mc.params
 
 
 def test_specs_for_selects_by_cadence():
